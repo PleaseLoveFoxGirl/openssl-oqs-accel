@@ -40,19 +40,6 @@ int bn_mul_mont_fixed_top(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
     int ret = 0;
     int num = mont->N.top;
 
-#if defined(OPENSSL_BN_ASM_MONT) && defined(MONT_WORD)
-    if (num > 1 && num <= BN_SOFT_LIMIT && a->top == num && b->top == num) {
-        if (bn_wexpand(r, num) == NULL)
-            return 0;
-        if (bn_mul_mont(r->d, a->d, b->d, mont->N.d, mont->n0, num)) {
-            r->neg = a->neg ^ b->neg;
-            r->top = num;
-            r->flags |= BN_FLG_FIXED_TOP;
-            return 1;
-        }
-    }
-#endif
-
     if ((a->top + b->top) > 2 * num)
         return 0;
 
@@ -85,6 +72,12 @@ err:
 
 #ifdef MONT_WORD
 static int bn_from_montgomery_word(BIGNUM *ret, BIGNUM *r, BN_MONT_CTX *mont)
+{
+    return ossl_bn_from_mont_radix28(ret, r, mont);
+}
+
+int ossl_bn_from_mont_word_reference(BIGNUM *ret, BIGNUM *r,
+                                     BN_MONT_CTX *mont)
 {
     BIGNUM *n;
     BN_ULONG *ap, *np, *rp, n0, v, carry;

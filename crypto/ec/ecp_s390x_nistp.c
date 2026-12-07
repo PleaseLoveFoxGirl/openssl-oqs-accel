@@ -490,7 +490,8 @@ ret:
         else                                                                        \
             ret = EC_GFp_mont_method();                                             \
                                                                                     \
-        return ret;                                                                 \
+        /* OOA: never enter the native-limb s390x arithmetic kernel. */            \
+        return EC_GFp_mont_method();                                                \
     }
 
 EC_GFP_S390X_NISTP_METHOD(256)

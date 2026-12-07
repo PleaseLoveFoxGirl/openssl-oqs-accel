@@ -1624,5 +1624,7 @@ const EC_METHOD *EC_GFp_nistz256_method(void)
         ecp_nistz256group_full_init
     };
 
-    return &ret;
+    (void)ret;
+    /* OOA: keep the method identity, execute through rewritten BN arithmetic. */
+    return EC_GFp_mont_method();
 }

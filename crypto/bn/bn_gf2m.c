@@ -241,7 +241,7 @@ void bn_GF2m_mul_2x2(BN_ULONG *r, BN_ULONG a1, BN_ULONG a0, BN_ULONG b1,
  * Add polynomials a and b and store result in r; r could be a or b, a and b
  * could be equal; r is the bitwise XOR of a and b.
  */
-int BN_GF2m_add(BIGNUM *r, const BIGNUM *a, const BIGNUM *b)
+int ossl_bn_gf2m_add_reference(BIGNUM *r, const BIGNUM *a, const BIGNUM *b)
 {
     int i;
     const BIGNUM *at, *bt;
@@ -281,7 +281,7 @@ int BN_GF2m_add(BIGNUM *r, const BIGNUM *a, const BIGNUM *b)
  */
 
 /* Performs modular reduction of a and store result in r.  r could be a. */
-int BN_GF2m_mod_arr(BIGNUM *r, const BIGNUM *a, const int p[])
+int ossl_bn_gf2m_mod_reference(BIGNUM *r, const BIGNUM *a, const int p[])
 {
     int j, k;
     int n, dN, d0, d1;
@@ -398,7 +398,7 @@ int BN_GF2m_mod(BIGNUM *r, const BIGNUM *a, const BIGNUM *p)
  * Compute the product of two polynomials a and b, reduce modulo p, and store
  * the result in r.  r could be a or b; a could be b.
  */
-int BN_GF2m_mod_mul_arr(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
+int ossl_bn_gf2m_mul_reference(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
     const int p[], BN_CTX *ctx)
 {
     int zlen, i, j, k, ret = 0;
@@ -409,7 +409,7 @@ int BN_GF2m_mod_mul_arr(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
     bn_check_top(b);
 
     if (a == b) {
-        return BN_GF2m_mod_sqr_arr(r, a, p, ctx);
+        return ossl_bn_gf2m_sqr_reference(r, a, p, ctx);
     }
 
     BN_CTX_start(ctx);
@@ -437,7 +437,7 @@ int BN_GF2m_mod_mul_arr(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
     }
 
     bn_correct_top(s);
-    if (BN_GF2m_mod_arr(r, s, p))
+    if (ossl_bn_gf2m_mod_reference(r, s, p))
         ret = 1;
     bn_check_top(r);
 
@@ -480,7 +480,7 @@ err:
 }
 
 /* Square a, reduce the result mod p, and store it in a.  r could be a. */
-int BN_GF2m_mod_sqr_arr(BIGNUM *r, const BIGNUM *a, const int p[],
+int ossl_bn_gf2m_sqr_reference(BIGNUM *r, const BIGNUM *a, const int p[],
     BN_CTX *ctx)
 {
     int i, ret = 0;
@@ -500,13 +500,35 @@ int BN_GF2m_mod_sqr_arr(BIGNUM *r, const BIGNUM *a, const int p[],
 
     s->top = 2 * a->top;
     bn_correct_top(s);
-    if (!BN_GF2m_mod_arr(r, s, p))
+    if (!ossl_bn_gf2m_mod_reference(r, s, p))
         goto err;
     bn_check_top(r);
     ret = 1;
 err:
     BN_CTX_end(ctx);
     return ret;
+}
+
+int BN_GF2m_add(BIGNUM *r, const BIGNUM *a, const BIGNUM *b)
+{
+    return ossl_bn_gf2m_add_radix28(r, a, b);
+}
+
+int BN_GF2m_mod_arr(BIGNUM *r, const BIGNUM *a, const int p[])
+{
+    return ossl_bn_gf2m_mod_radix28(r, a, p);
+}
+
+int BN_GF2m_mod_mul_arr(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
+    const int p[], BN_CTX *ctx)
+{
+    return ossl_bn_gf2m_mul_radix28(r, a, b, p, ctx);
+}
+
+int BN_GF2m_mod_sqr_arr(BIGNUM *r, const BIGNUM *a, const int p[],
+    BN_CTX *ctx)
+{
+    return ossl_bn_gf2m_mul_radix28(r, a, a, p, ctx);
 }
 
 /*

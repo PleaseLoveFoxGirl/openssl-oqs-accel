@@ -33,6 +33,13 @@
 #define SPARC_T4_MONT
 #endif
 
+/*
+ * OOA: all constant-time exponentiation uses the radix-2^28 Montgomery
+ * fallback below.  Do not re-enter the native-limb MONT5 or SPARC kernels.
+ */
+#undef SPARC_T4_MONT
+#undef OPENSSL_BN_ASM_MONT5
+
 /* maximum precomputation table size for *variable* sliding windows */
 #define TABLE_SIZE 32
 
@@ -670,7 +677,7 @@ int bn_mod_exp_mont_fixed_top(BIGNUM *rr, const BIGNUM *a, const BIGNUM *p,
         a = reduced;
     }
 
-#ifdef RSAZ_ENABLED
+#if 0
     /*
      * If the size of the operands allow it, perform the optimized
      * RSAZ exponentiation. For further information see
@@ -765,8 +772,7 @@ int bn_mod_exp_mont_fixed_top(BIGNUM *rr, const BIGNUM *a, const BIGNUM *p,
     if (!bn_to_mont_fixed_top(&am, a, mont, ctx))
         goto err;
 
-    if (top > BN_SOFT_LIMIT)
-        goto fallback;
+    goto fallback;
 
 #if defined(SPARC_T4_MONT)
     if (t4) {
@@ -1160,6 +1166,41 @@ int BN_mod_exp_mont_consttime(BIGNUM *rr, const BIGNUM *a, const BIGNUM *p,
 int BN_mod_exp_mont_word(BIGNUM *rr, BN_ULONG a, const BIGNUM *p,
     const BIGNUM *m, BN_CTX *ctx, BN_MONT_CTX *in_mont)
 {
+    BIGNUM *aa;
+    int ret = 0;
+
+    if (BN_get_flags(p, BN_FLG_CONSTTIME) != 0
+        || BN_get_flags(m, BN_FLG_CONSTTIME) != 0) {
+        ERR_raise(ERR_LIB_BN, ERR_R_SHOULD_NOT_HAVE_BEEN_CALLED);
+        return 0;
+    }
+    if (!BN_is_odd(m)) {
+        ERR_raise(ERR_LIB_BN, BN_R_CALLED_WITH_EVEN_MODULUS);
+        return 0;
+    }
+    if (BN_is_zero(p)) {
+        if (BN_abs_is_word(m, 1)) {
+            BN_zero(rr);
+            return 1;
+        }
+        return BN_one(rr);
+    }
+    if (a == 0) {
+        BN_zero(rr);
+        return 1;
+    }
+    BN_CTX_start(ctx);
+    aa = BN_CTX_get(ctx);
+    if (aa != NULL && BN_set_word(aa, a))
+        ret = BN_mod_exp_mont(rr, aa, p, m, ctx, in_mont);
+    BN_CTX_end(ctx);
+    bn_check_top(rr);
+    return ret;
+}
+
+int ossl_bn_mod_exp_mont_word_reference(BIGNUM *rr, BN_ULONG a, const BIGNUM *p,
+    const BIGNUM *m, BN_CTX *ctx, BN_MONT_CTX *in_mont)
+{
     BN_MONT_CTX *mont = NULL;
     int b, bits, ret = 0;
     int r_is_one;
@@ -1450,7 +1491,7 @@ int BN_mod_exp_mont_consttime_x2(BIGNUM *rr1, const BIGNUM *a1, const BIGNUM *p1
 {
     int ret = 0;
 
-#ifdef RSAZ_ENABLED
+#if 0
     BN_MONT_CTX *mont1 = NULL;
     BN_MONT_CTX *mont2 = NULL;
 
@@ -1508,7 +1549,7 @@ int BN_mod_exp_mont_consttime_x2(BIGNUM *rr1, const BIGNUM *a1, const BIGNUM *p1
     /* rr2 = a2^p2 mod m2 */
     ret &= BN_mod_exp_mont_consttime(rr2, a2, p2, m2, ctx, in_mont2);
 
-#ifdef RSAZ_ENABLED
+#if 0
 err:
     if (in_mont2 == NULL)
         BN_MONT_CTX_free(mont2);

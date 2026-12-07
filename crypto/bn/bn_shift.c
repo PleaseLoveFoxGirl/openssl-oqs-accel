@@ -13,69 +13,12 @@
 
 int BN_lshift1(BIGNUM *r, const BIGNUM *a)
 {
-    register BN_ULONG *ap, *rp, t, c;
-    int i;
-
-    bn_check_top(r);
-    bn_check_top(a);
-
-    if (r != a) {
-        r->neg = a->neg;
-        if (bn_wexpand(r, a->top + 1) == NULL)
-            return 0;
-        r->top = a->top;
-    } else {
-        if (bn_wexpand(r, a->top + 1) == NULL)
-            return 0;
-    }
-    ap = a->d;
-    rp = r->d;
-    c = 0;
-    for (i = 0; i < a->top; i++) {
-        t = *(ap++);
-        *(rp++) = ((t << 1) | c) & BN_MASK2;
-        c = t >> (BN_BITS2 - 1);
-    }
-    *rp = c;
-    r->top += (int)c;
-    bn_check_top(r);
-    return 1;
+    return BN_lshift(r, a, 1);
 }
 
 int BN_rshift1(BIGNUM *r, const BIGNUM *a)
 {
-    BN_ULONG *ap, *rp, t, c;
-    int i;
-
-    bn_check_top(r);
-    bn_check_top(a);
-
-    if (BN_is_zero(a)) {
-        BN_zero(r);
-        return 1;
-    }
-    i = a->top;
-    ap = a->d;
-    if (a != r) {
-        if (bn_wexpand(r, i) == NULL)
-            return 0;
-        r->neg = a->neg;
-    }
-    rp = r->d;
-    r->top = i;
-    t = ap[--i];
-    rp[i] = t >> 1;
-    c = t << (BN_BITS2 - 1);
-    r->top -= (t == 1);
-    while (i > 0) {
-        t = ap[--i];
-        rp[i] = ((t >> 1) & BN_MASK2) | c;
-        c = t << (BN_BITS2 - 1);
-    }
-    if (!r->top)
-        r->neg = 0; /* don't allow negative zero */
-    bn_check_top(r);
-    return 1;
+    return BN_rshift(r, a, 1);
 }
 
 int BN_lshift(BIGNUM *r, const BIGNUM *a, int n)
@@ -101,7 +44,7 @@ int BN_lshift(BIGNUM *r, const BIGNUM *a, int n)
  * for constant-time-ness is |n < BN_BITS2| or |n / BN_BITS2| being
  * non-secret.
  */
-int bn_lshift_fixed_top(BIGNUM *r, const BIGNUM *a, int n)
+int bn_lshift_fixed_top_reference(BIGNUM *r, const BIGNUM *a, int n)
 {
     int i, nw;
     unsigned int lb, rb;
@@ -173,7 +116,7 @@ int BN_rshift(BIGNUM *r, const BIGNUM *a, int n)
  * for constant-time-ness for sufficiently[!] zero-padded inputs is
  * |n < BN_BITS2| or |n / BN_BITS2| being non-secret.
  */
-int bn_rshift_fixed_top(BIGNUM *r, const BIGNUM *a, int n)
+int bn_rshift_fixed_top_reference(BIGNUM *r, const BIGNUM *a, int n)
 {
     int i, top, nw;
     unsigned int lb, rb;
@@ -213,4 +156,14 @@ int bn_rshift_fixed_top(BIGNUM *r, const BIGNUM *a, int n)
     r->flags |= BN_FLG_FIXED_TOP;
 
     return 1;
+}
+
+int bn_lshift_fixed_top(BIGNUM *r, const BIGNUM *a, int n)
+{
+    return ossl_bn_lshift_radix28(r, a, n);
+}
+
+int bn_rshift_fixed_top(BIGNUM *r, const BIGNUM *a, int n)
+{
+    return ossl_bn_rshift_radix28(r, a, n);
 }

@@ -350,6 +350,13 @@ static ossl_inline void store_lo32(void *ptr, NIST_INT64 val)
 int BN_nist_mod_192(BIGNUM *r, const BIGNUM *a, const BIGNUM *field,
     BN_CTX *ctx)
 {
+    (void)field;
+    return BN_nnmod(r, a, &ossl_bignum_nist_p_192, ctx);
+}
+
+int ossl_bn_nist_mod_192_reference(BIGNUM *r, const BIGNUM *a, const BIGNUM *field,
+    BN_CTX *ctx)
+{
     int top = a->top, i;
     int carry;
     register BN_ULONG *r_d, *a_d = a->d;
@@ -483,6 +490,13 @@ typedef BN_ULONG (*bn_addsub_f)(BN_ULONG *, const BN_ULONG *,
     }
 
 int BN_nist_mod_224(BIGNUM *r, const BIGNUM *a, const BIGNUM *field,
+    BN_CTX *ctx)
+{
+    (void)field;
+    return BN_nnmod(r, a, &ossl_bignum_nist_p_224, ctx);
+}
+
+int ossl_bn_nist_mod_224_reference(BIGNUM *r, const BIGNUM *a, const BIGNUM *field,
     BN_CTX *ctx)
 {
     int top = a->top, i;
@@ -649,6 +663,13 @@ int BN_nist_mod_224(BIGNUM *r, const BIGNUM *a, const BIGNUM *field,
     }
 
 int BN_nist_mod_256(BIGNUM *r, const BIGNUM *a, const BIGNUM *field,
+    BN_CTX *ctx)
+{
+    (void)field;
+    return BN_nnmod(r, a, &ossl_bignum_nist_p_256, ctx);
+}
+
+int ossl_bn_nist_mod_256_reference(BIGNUM *r, const BIGNUM *a, const BIGNUM *field,
     BN_CTX *ctx)
 {
     int i, top = a->top;
@@ -882,6 +903,13 @@ int BN_nist_mod_256(BIGNUM *r, const BIGNUM *a, const BIGNUM *field,
     }
 
 int BN_nist_mod_384(BIGNUM *r, const BIGNUM *a, const BIGNUM *field,
+    BN_CTX *ctx)
+{
+    (void)field;
+    return BN_nnmod(r, a, &ossl_bignum_nist_p_384, ctx);
+}
+
+int ossl_bn_nist_mod_384_reference(BIGNUM *r, const BIGNUM *a, const BIGNUM *field,
     BN_CTX *ctx)
 {
     int i, top = a->top;
@@ -1137,6 +1165,13 @@ int BN_nist_mod_384(BIGNUM *r, const BIGNUM *a, const BIGNUM *field,
 #define BN_NIST_521_TOP_MASK ((BN_ULONG)BN_MASK2 >> BN_NIST_521_LSHIFT)
 
 int BN_nist_mod_521(BIGNUM *r, const BIGNUM *a, const BIGNUM *field,
+    BN_CTX *ctx)
+{
+    (void)field;
+    return BN_nnmod(r, a, &ossl_bignum_nist_p_521, ctx);
+}
+
+int ossl_bn_nist_mod_521_reference(BIGNUM *r, const BIGNUM *a, const BIGNUM *field,
     BN_CTX *ctx)
 {
     int top = a->top, i;

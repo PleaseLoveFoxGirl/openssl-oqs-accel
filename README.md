@@ -1,208 +1,153 @@
 # OpenSSL OQS Accel（OOA）
 
-基于 OpenSSL 4.2.0-dev 派生树的兼容性与内部实现改造实验，方向包括 OpenSSL API/ABI 兼容、后量子算法接入和可替换的高性能内部实现。
+基于 OpenSSL 4.2.0-dev 的兼容改造实验。目标是让公开 API、ABI、导出符号和调用语义保持 OpenSSL 一致，同时将内部二进制算术迁移到独立的 radix-\(2^{28}\) 实现。
 
-> **本提交边界：**在远端 `main` 的完整源码树上增量加入本次实际编写的 radix-2^28 源码、测试和构建修复，并整体替换 `README.md`。已有历史和未涉及源码均保留；构建产物、本地凭据及既有子模块异常状态不纳入提交。
+> **完成度边界：本提交不是“OpenSSL 全库已经无死角重写完成”。** 本提交包含真实源码增量，完成的是 BN 通用算术、Montgomery、相关模幂、GF(2^m)、NIST 素数约减及命名素数曲线旁路的一轮系统性改造。其他密码算法、协议和专用数值内核仍在 Doing 清单中，不能用 BN 的成果替代全库结论。
 
-## 1. 目标与兼容合同
+## 1. 不变合同
 
-最终目标是保持 OpenSSL 的使用方式不变，同时允许内部二进制表示和算法实现独立演进：
+- 公开函数名、参数、返回类型、公开头文件和导出清单不改名、不删减。
+- 规范输入输出仍使用 OpenSSL 原生 `BN_ULONG` 位流；28 位数字域只存在于内部临时工作区。
+- 保留零值、负号、输入输出别名、fixed-top、分配失败和 `BN_CTX == NULL` 的原有合同。
+- 不通过删除公开算法或改变密钥、密文、签名及编码格式来换取通过。
+- 正确性优先。当前实现存在显著分配和转换成本，不宣称性能优于上游，也不把功能测试当作侧信道证明。
 
-- 公开函数、函数签名、公开头文件、导出符号及调用语义与对应 OpenSSL 版本保持一致。
-- 内部表示可以替换，但导入、导出、失败返回、输入输出别名、符号位、零值、内存释放和 fixed-top 语义必须等价。
-- 不通过删除算法、降低安全级别或静默退回弱实现来换取“构建成功”。
-- 兼容性必须分别通过源码合同、公开行为、导出表和真实回归验证，不能仅凭函数名称判断。
-- “项目最终目标”不等于“当前已经完成全库改造”；具体完成度以第 2、3、7 节为准。
+## 2. 真正编写的部分（非 Doing）
 
-## 2. 状态总览：实际成果与其他工作严格分开
+### 2.1 radix-\(2^{28}\) 公共内核
 
-| 项目 | 当前状态 | 证据或边界 |
-| --- | --- | --- |
-| 通用 `BN_mul` 内部实现 | 已实际编写、包含于本提交并验证 | 通用路径接入 radix-2^28 内核 |
-| 通用 `BN_sqr` 内部实现 | 已实际编写、包含于本提交并验证 | 复用同一乘法与进位内核 |
-| 新旧乘法内核差分测试 | 已实际编写并通过 | 200 组逐 limb 比较 |
-| 公开 API 输入输出别名测试 | 已实际编写并通过 | 覆盖 `r == a`、`r == b` 和原地平方 |
-| RSA 分配失败路径 | 已实际修复并回归 | 修复临时 BIGNUM 清理越界；Valgrind 复核通过 |
-| Windows 重配置构建修复 | 已实际编写并验证 | 处理 `configdata.pm.new` 替换和有界重试 |
-| 公开导出核对 | 已对当前 MSVC DLL 执行 | `BN_mul`、`BN_sqr` 保持导出；新内部符号未导出 |
-| Montgomery 专用汇编与特殊曲线内核 | **未改造** | 不把通用 BN 路径的完成扩大到这些路径 |
-| 全 OpenSSL 内部二进制表示替换 | **未完成** | 当前仅完成一个纵向切片 |
-| 32 位、Debug、完整可选依赖矩阵 | **未完成验证** | 不作为已支持配置宣称 |
-| 性能基准与恒定时间专项审计 | **未完成** | 功能正确性结果不代表性能或侧信道结论 |
-| 全量外部测试与缺失子模块组合 | **未覆盖** | 外部套件按构建配置跳过 |
+新增 `crypto/bn/bn_radix28.c`，实现：
 
-## 3. 已实际编写的部分
+- 原生 limb 与 28 位小端数字域之间的规范导入、导出。
+- 通用乘法、平方支撑、无符号加减、模加减、左右移位。
+- 固定循环逐位长除法及单字乘除支撑。
+- Montgomery REDC 和 GF(2^m) 系数运算。
 
-### 3.1 新增 radix-2^28 通用乘法内核
-
-本提交新增：
-
-- `crypto/bn/bn_radix28.c`
-
-实现流程：
-
-1. 将 OpenSSL 原生小端 `BN_ULONG` 位流导入为基数 \(2^{28}\) 的规范化数字。
-2. 每个数字仍占用一个 `BN_ULONG` 存储槽，但只有低 28 位参与运算。
-3. 使用逐行乘加和显式进位完成乘法。
-4. 将结果导出回调用方要求的原生 OpenSSL limb 格式。
-5. 在成功和失败路径上清理临时缓冲区，并按实际分配容量确定清理长度。
-
-若数字、已有结果和进位均小于 \(2^{28}\)，单次中间量满足：
+每个有效数字小于 \(2^{28}\)。乘法内层以
 
 \[
-(2^{28}-1)^2 + 2(2^{28}-1) = 2^{56}-1
+(2^{28}-1)^2+2(2^{28}-1)=2^{56}-1
 \]
 
-因此中间值可由 `uint64_t` 容纳。该上界是本次实现的算术安全依据，而不是密码安全性证明。
+为中间量上界，使用 `uint64_t` 保存。所有尺寸计算在分配前检查溢出；临时秘密缓冲区按实际分配长度清理。
 
-### 3.2 接入公开 BN 行为，而不改变公开接口
+### 2.2 通用 BN 公开入口
 
-本提交修改：
+以下入口名称和签名不变，实际通用计算已接入新内核：
 
-- `crypto/bn/bn_mul.c`
-  - `bn_mul_fixed_top` 的通用路径调用新内核。
-  - 增加乘数 `top` 相加的整数溢出检查。
-  - 保留外层零值、符号、别名和 fixed-top 处理。
-- `crypto/bn/bn_sqr.c`
-  - 通用平方复用 radix-2^28 乘法内核，避免维护第二套进位逻辑。
-  - 保留原地平方、符号和 fixed-top 语义。
-- `crypto/bn/bn_local.h`
-  - 仅增加内部函数原型，不增加公开 API。
-- `crypto/bn/build.info`
-  - 将新源文件纳入 libcrypto 和 FIPS 静态归档的公共源集合。
+- `BN_mul`、`BN_sqr` 的通用 fixed-top 路径。
+- `BN_uadd`、`BN_usub`。
+- `bn_div_fixed_top` 及由其服务的除法、取模路径。
+- `bn_mod_add_fixed_top`、`bn_mod_sub_fixed_top`。
+- `bn_lshift_fixed_top`、`bn_rshift_fixed_top`，以及复用它们的 `BN_lshift1`、`BN_rshift1`。
+- `BN_mul_word`、`BN_div_word`、`BN_mod_word`、`BN_add_word`、`BN_sub_word`。
 
-输入在写输出之前全部导入临时区，因此新内核本身支持输出与任一输入重叠。公开外层原有的临时结果和 `BN_copy` 合同继续保留。
+除法采用固定轮数的 28 位逐位恢复商，不用可变时长的原生字除法替代 fixed-top 实现。公开加减不在内部创建公开 `BN_CTX`，避免 FIPS 链接到禁用构造接口；临时存储由私有受检堆缓冲区承担。
 
-### 3.3 已实际编写的测试
+### 2.3 Montgomery 与模幂
 
-本提交修改：
+- `bn_mul_mont_fixed_top` 不再进入旧 `bn_mul_mont` 原生字/汇编内核。
+- `ossl_bn_from_mont_radix28` 在 28 位数字域执行 Montgomery REDC；模数轮数固定，末尾条件约减。
+- `bn_from_montgomery_word` 旧实现保留为内部差分参照，不再是生产计算路径。
+- `BN_mod_exp_mont_word` 改为 BIGNUM 适配后进入统一 Montgomery 模幂，不再执行旧原生 `%` 和字内乘累加。
+- RSAZ、AVX512/AVX-IFMA 双模幂、MONT5 和 SPARC T4 专用旁路不再承载公开模幂计算；恒定时间路径使用统一的 fixed-top Montgomery fallback。
+- 恢复零指数、模 1、零底数等场景允许 `ctx == NULL` 的原接口行为。
 
-- `test/bn_internal_test.c`
+### 2.4 GF(2^m) 与 NIST 素数约减
 
-新增两类测试：
+- `BN_GF2m_add`：28 位系数块 XOR。
+- `BN_GF2m_mod_mul_arr`、`BN_GF2m_mod_sqr_arr`：无进位 28 位卷积后约减。
+- `BN_GF2m_mod_arr`：按多项式指数从高位逐位消元。
+- `BN_nist_mod_192/224/256/384/521`：保留各自规范素数和公开签名，通过新通用模约减路径执行；负数与原地约减语义保持。
 
-- **200 组新旧内核差分**
-  - 输入长度覆盖 1 至 40 个原生 limb，第二操作数使用非对称派生长度。
-  - 覆盖全零、全一、交替位、单位置位和确定性随机位。
-  - 将新内核结果与保留的旧 `bn_mul_normal` 结果按 `na + nb` 个 limb 逐字节比较。
-- **公开 API 别名回归**
-  - `BN_mul(out, out, b, ctx)`。
-  - `BN_mul(out, a, out, ctx)`。
-  - `BN_sqr(out, out, ctx)`。
-  - 包含非对称长度和负号行为。
+旧实现仅以内部 reference 形式用于独立新旧差分，不作为这些公开入口的生产路径。
 
-### 3.4 已实际修复的分配失败越界
+### 2.5 命名素数曲线旁路
 
-首次 RSA 分配失败注入发现：当某个 `BN_CTX_get` 或 `bn_wexpand` 失败时，BIGNUM 可能仍持有较小的旧缓冲区；若按本次请求长度执行 `OPENSSL_cleanse`，会越过实际分配边界。
+P-224、P-256、P-384、P-521、NISTZ256、SM2 P-256 和 s390x NIST 方法选择统一返回 Montgomery 方法，使命名曲线的字段计算进入已重写的 BN/Montgomery 内核，而不是继续使用 felem、NISTZ256 或平台原生字内核。
 
-修复方式：
+这保持曲线、点编码、密钥和签名格式不变；没有宣称已删除所有 EC 专用源文件，也没有把 X25519/X448 等非 BN 实现算作已完成。
 
-- 不再按请求的 `an`、`bn`、`rn28` 长度清理。
-- 改为按对应 BIGNUM 的实际 `dmax` 容量清理。
-- 修复后重新执行 RSA 普通、OAEP、全部 mfail 注入和 Valgrind 检查。
+### 2.6 构建修复
 
-该问题说明正常功能测试通过并不足以证明内存安全，失败注入和内存检查是必要验收项。
+- `Configure`：处理 Windows 下 `configdata.pm.new` 无法直接覆盖已有文件的情况，失败显式返回。
+- `cmake/OsslBuild.cmake`：只对明确的 OpenSSL 重配置提示做有界重试，不吞掉其他构建错误。
 
-### 3.5 已实际编写的 MSVC/CMake 构建修复
+## 3. 独立差分与回归测试
 
-本提交修改：
+扩展 `test/bn_internal_test.c`，保留旧实现作为参照，覆盖：
 
-- `Configure`
-  - Windows 上 `rename()` 可能不能替换已经存在的 `configdata.pm`。
-  - 增加复制替换及删除 `.new` 文件的回退，并让失败显式报错。
-- `cmake/OsslBuild.cmake`
-  - 仅识别 OpenSSL 明确输出的重新配置提示。
-  - 对要求“再次执行同一 make 命令”的情况做有界重试。
-  - 其他错误仍立即失败，不吞掉编译或链接错误。
-  - 在重试和成功后刷新生成文件时间戳，避免反复进入同一重配置分支。
+- 1–40 个原生 limb 的乘法、进位、全零、全一、交替位和确定性随机输入。
+- 加、减、除、模加减、移位、单字操作的符号、边界、零值和别名。
+- fixed-top 允许“声明 top 大于模数 top、高位补零”的 RSA CRT 输入。
+- 1–8 个原生字奇模数的 Montgomery 逐 limb 差分和公开往返。
+- 固定窗口、恒定时间、单字模幂及零上下文早返回。
+- GF(2^m) 跨字边界、零值、原地别名和公开包装路径。
+- 五个 NIST 入口的快速区、零、等于模数、负数和原地约减。
 
-## 4. 验证结果
+测试不只比较最终 API 值；关键内部内核与独立保留的旧实现逐 limb 比较，以防包装层掩盖错误。
+
+## 4. 当前提交的实际验证记录
 
 ### 4.1 Linux
 
-验证环境为 Debian 12 x86_64、GCC 12.2、CMake 3.25.1、NASM 2.16.01；内存检查使用 Valgrind。
+验证机为 Debian 12 x86_64、GCC 12.2。最终候选树的验收结果以本节随提交记录为准；进行中的任务不写成通过。
 
-实际结果：
+最终候选树已直接完成：
 
-- BN 内部测试通过，包括 200 组新旧内核差分和公开别名测试。
-- 公开 BN recipe 与无参数 API 测试通过。
-- RSA、EC 相关 recipe 通过。
-- Linux 全量回归：**412 个测试文件、4140 项测试通过**。
-- RSA 普通、OAEP 和全部分配失败注入断言通过。
-- BN 内部测试 Valgrind：**0 个错误、0 个泄漏**。
-- RSA 全测试 Valgrind：**0 个错误、0 个泄漏**。
-
-外部测试是否执行取决于当前构建配置；配置中标记为 skipped 的外部套件不计入“已通过”。
+- 内部 BN 13 项通过。
+- 公开 `bntest` 43 项通过。
+- BN、RSA、EC、内部 EC、ECDSA、内部 SM2、SM2 生成共 8 个有效 recipe、53 项全部通过；无无效测试名混入汇总。
+- 公开清单与原始树逐字一致。静态库实际定义核对：libcrypto 清单 5755 项、libssl 清单 629 项；相对原始树的新增缺失符号均为 0。条件编译未启用项与原始树一致。
+- 最终全量：412 个测试文件、4140 项通过，汇总 `Result: PASS`。按配置跳过的外部套件和未启用功能不计入通过数。
+- 最终 Valgrind：`bn_internal_test`、`bntest`、`ectest` 均为 0 错误、0 泄漏，进程以成功状态退出。
 
 ### 4.2 Windows / MSVC
 
-实际使用 Visual Studio 2026 Community 自带 MSVC x64 工具链和 NMAKE。
+使用 Visual Studio 2026 Community 的 MSVC x64 工具链真实编译。冻结源码后的 build、install、libcrypto/libssl 重链接和 FIPS 目标全部成功，此前编辑期间混合对象造成的 `BN_nist_mod_192` 未解析已消除。
 
-实际结果：
+实际 DLL 与 DEF 逐项对照：libcrypto 5710/5710，libssl 628/628；缺失和额外导出均为 0。最终公开 BN、RSA、EC、ECDSA、内部 SM2、SM2 生成共 7 个 recipe、51 项通过，汇总 `Result: PASS`；内部 BN recipe 按共享库规则跳过，不计为通过，其逐 limb 差分证据来自 Linux。
 
-- libcrypto、libssl、相关应用和测试目标完成真实编译与链接。
-- 选定测试汇总为 47 项：公开 BN、RSA、EC 回归通过，内部 BN 测试按下述规则跳过。
-- Windows 共享库构建中的内部 BN 测试按上游规则跳过，因此 200 组内部差分的直接执行证据来自 Linux。
-- 对生成的 `libcrypto-4-x64.dll` 执行导出检查：`BN_mul`、`BN_sqr` 存在，`ossl_bn_mul_radix28` 未导出。
-- `git diff --check` 通过。
-
-Windows 验证构建关闭了当前工作区中缺失的可选压缩/OQS 依赖；该结果不等同于完整可选依赖组合已经验收。
-
-## 5. 当前实现的明确边界
-
-- 当前完成的是**通用 BN 乘法和平方的内部表示纵向切片**，不是全库重写。
-- 旧普通乘法函数仍保留，供其他内部调用及独立差分参考使用。
-- Montgomery 专用路径、RSAX 汇编、特殊曲线内核和其他密码算法内部表示未被本次切片替换。
-- 新通用路径采用直接乘法，算术复杂度为 \(O(an \times bn)\)；当前没有性能优于原 OpenSSL 的结论。
-- 功能回归、差分和 Valgrind 不能替代形式化验证、恒定时间审计或侧信道评估。
-- 公开头文件和导出清单未修改是兼容性证据之一，但不能单独证明所有 OpenSSL 可观察行为均已等价。
-
-## 6. 复验入口
-
-以下命令适用于本提交源码树；可选依赖、内部测试和外部测试范围仍受具体构建配置影响。
+## 5. 复验入口
 
 Linux：
 
 ```sh
-make -j4 test/bn_internal_test test/bntest test/rsa_test test/ectest
-HARNESS_JOBS=2 make test TESTS='test_internal_bn test_bn test_rsa test_ec'
+make -j4
+make test TESTS='test_internal_bn test_bn test_rsa test_ec test_internal_ec test_ecdsa'
 HARNESS_JOBS=4 make test
 valgrind --leak-check=full --show-leak-kinds=all \
-  --error-exitcode=99 ./test/rsa_test
+  --error-exitcode=99 ./test/bn_internal_test
 ```
 
-Windows（完成 MSVC 配置后）：
+Windows（完成配置后）：
 
 ```bat
-nmake test TESTS="test_internal_bn test_bn test_rsa test_ec"
+nmake test TESTS="test_bn test_rsa test_ec test_ecdsa"
 dumpbin /nologo /exports libcrypto-4-x64.dll
 ```
 
-## 7. 后续 Doing 清单
+## 6. Doing：明确未完成
 
-以下项目均为后续工作，**不属于已完成成果**：
+1. **全 OpenSSL 无死角重写尚未完成。** Provider、其余对称/非对称算法、X25519/X448、协议内部路径及其他专用数值内核需要继续逐入口处理。
+2. 当前 radix-28 路径的正确性不等于全平台恒定时间保证；需要专门审计、工具检查和侧信道评估。
+3. 需要补齐 32 位、Debug、共享/静态、其他编译器及非 x86 平台矩阵。
+4. 需要恢复并验证完整可选依赖、外部测试和缺失子模块组合。
+5. 需要 sanitizer、模糊测试、更长随机差分和更大操作数压力测试。
+6. 需要建立性能基线，分别测量导入、乘加、REDC、导出和分配成本；当前没有性能优越结论。
+7. 公开头文件和导出清单未修改只是兼容性证据之一；仍需对最终实际二进制做完整导出表对照。
 
-1. 将内部表示改造扩展到其他确有必要的 BN、Montgomery 和曲线专用路径，并为每条路径建立独立差分。
-2. 建立原始 OpenSSL 与 OOA 的公开导出表自动对照，而不只检查代表性符号。
-3. 增加 32 位、Debug、共享/静态和不同编译器的构建测试矩阵。
-4. 恢复并验证完整可选依赖和外部子模块组合。
-5. 增加 sanitizer、模糊测试、长时间随机差分及更大操作数边界测试。
-6. 建立性能基线，分别测量导入、乘加、导出和内存分配成本，再决定是否保留或优化该路径。
-7. 对涉及秘密指数和密钥的路径开展恒定时间与侧信道专项审计。
-8. 后续实现切片继续以独立源码提交交付，并同步更新本 README 状态，避免把 Doing 写成已完成。
+## 7. 源码范围
 
-## 8. 上游构建、文档与许可
+本提交保留远端完整源码和历史，只增量修改实际涉及文件并整体替换本 README；不提交构建产物、本地凭据或无关子模块异常。主要文件：
 
-本项目沿用 OpenSSL 的构建和文档体系：
+- `crypto/bn/bn_radix28.c`
+- `crypto/bn/bn_{add,div,exp,gf2m,mod,mont,mul,nist,shift,sqr,word}.c`
+- `crypto/bn/bn_local.h`、`crypto/bn/build.info`
+- `crypto/ec/ecp_{nistp224,nistp256,nistp384,nistp521,nistz256,sm2p256,s390x_nistp}.c`
+- `test/bn_internal_test.c`
+- `Configure`、`cmake/OsslBuild.cmake`
 
-- [INSTALL.md](INSTALL.md)：构建与安装。
-- [NOTES-UNIX.md](NOTES-UNIX.md)：类 Unix 平台说明。
-- [NOTES-WINDOWS.md](NOTES-WINDOWS.md)：Windows 平台说明。
-- [NOTES-VALGRIND.md](NOTES-VALGRIND.md)：Valgrind 说明。
-- [README-PROVIDERS.md](README-PROVIDERS.md)：Provider 架构。
-- [README-FIPS.md](README-FIPS.md)：FIPS 模块说明。
-- [README-QUIC.md](README-QUIC.md)：QUIC 实现说明。
-- [OpenSSL 官方文档](https://docs.openssl.org/master/)
-- [OpenSSL 上游仓库](https://github.com/openssl/openssl)
+## 8. 上游与许可
 
-OpenSSL 使用 Apache License 2.0；详见 [LICENSE.txt](LICENSE.txt)。上游版权归 OpenSSL Project Authors 及原始作者所有。
+构建、Provider、FIPS、QUIC 和平台说明沿用上游文档。OpenSSL 使用 Apache License 2.0，详见 `LICENSE.txt`；上游版权归 OpenSSL Project Authors 及原始作者所有。

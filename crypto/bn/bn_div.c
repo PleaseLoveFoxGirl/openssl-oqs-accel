@@ -263,7 +263,7 @@ int BN_div(BIGNUM *dv, BIGNUM *rm, const BIGNUM *num, const BIGNUM *divisor,
  *       if so required, which shouldn't be a privacy problem, because
  *       divisor's length is considered public;
  */
-int bn_div_fixed_top(BIGNUM *dv, BIGNUM *rm, const BIGNUM *num,
+int bn_div_fixed_top_reference(BIGNUM *dv, BIGNUM *rm, const BIGNUM *num,
     const BIGNUM *divisor, BN_CTX *ctx)
 {
     int norm_shift, i, j, loop;
@@ -299,7 +299,7 @@ int bn_div_fixed_top(BIGNUM *dv, BIGNUM *rm, const BIGNUM *num,
      * doesn't need to compare dividend and divisor if they were originally
      * of the same bit length.
      */
-    if (!(bn_lshift_fixed_top(snum, num, norm_shift)))
+    if (!(bn_lshift_fixed_top_reference(snum, num, norm_shift)))
         goto err;
 
     div_n = sdiv->top;
@@ -449,7 +449,7 @@ int bn_div_fixed_top(BIGNUM *dv, BIGNUM *rm, const BIGNUM *num,
     snum->top = div_n;
     snum->flags |= BN_FLG_FIXED_TOP;
 
-    if (rm != NULL && bn_rshift_fixed_top(rm, snum, norm_shift) == 0)
+    if (rm != NULL && bn_rshift_fixed_top_reference(rm, snum, norm_shift) == 0)
         goto err;
 
     BN_CTX_end(ctx);
@@ -460,3 +460,9 @@ err:
     return 0;
 }
 #endif
+
+int bn_div_fixed_top(BIGNUM *dv, BIGNUM *rm, const BIGNUM *num,
+    const BIGNUM *divisor, BN_CTX *ctx)
+{
+    return ossl_bn_div_radix28(dv, rm, num, divisor, ctx);
+}

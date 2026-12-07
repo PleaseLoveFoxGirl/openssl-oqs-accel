@@ -10,7 +10,7 @@
 #include "internal/cryptlib.h"
 #include "bn_local.h"
 
-BN_ULONG BN_mod_word(const BIGNUM *a, BN_ULONG w)
+BN_ULONG ossl_bn_mod_word_reference(const BIGNUM *a, BN_ULONG w)
 {
 #ifndef BN_LLONG
     BN_ULONG ret = 0;
@@ -32,7 +32,7 @@ BN_ULONG BN_mod_word(const BIGNUM *a, BN_ULONG w)
         if (tmp == NULL)
             return (BN_ULONG)-1;
 
-        ret = BN_div_word(tmp, w);
+        ret = ossl_bn_div_word_reference(tmp, w);
         BN_free(tmp);
 
         return ret;
@@ -57,7 +57,7 @@ BN_ULONG BN_mod_word(const BIGNUM *a, BN_ULONG w)
     return (BN_ULONG)ret;
 }
 
-BN_ULONG BN_div_word(BIGNUM *a, BN_ULONG w)
+BN_ULONG ossl_bn_div_word_reference(BIGNUM *a, BN_ULONG w)
 {
     BN_ULONG ret = 0;
     int i, j;
@@ -74,8 +74,9 @@ BN_ULONG BN_div_word(BIGNUM *a, BN_ULONG w)
     /* normalize input (so bn_div_words doesn't complain) */
     j = BN_BITS2 - BN_num_bits_word(w);
     w <<= j;
-    if (!BN_lshift(a, a, j))
+    if (!bn_lshift_fixed_top_reference(a, a, j))
         return (BN_ULONG)-1;
+    bn_correct_top(a);
 
     for (i = a->top - 1; i >= 0; i--) {
         BN_ULONG l, d;
@@ -94,7 +95,7 @@ BN_ULONG BN_div_word(BIGNUM *a, BN_ULONG w)
     return ret;
 }
 
-int BN_add_word(BIGNUM *a, BN_ULONG w)
+int ossl_bn_add_word_reference(BIGNUM *a, BN_ULONG w)
 {
     BN_ULONG l;
     int i;
@@ -111,7 +112,7 @@ int BN_add_word(BIGNUM *a, BN_ULONG w)
     /* handle 'a' when negative */
     if (a->neg) {
         a->neg = 0;
-        i = BN_sub_word(a, w);
+        i = ossl_bn_sub_word_reference(a, w);
         if (!BN_is_zero(a))
             a->neg = !(a->neg);
         return i;
@@ -130,7 +131,7 @@ int BN_add_word(BIGNUM *a, BN_ULONG w)
     return 1;
 }
 
-int BN_sub_word(BIGNUM *a, BN_ULONG w)
+int ossl_bn_sub_word_reference(BIGNUM *a, BN_ULONG w)
 {
     int i;
 
@@ -150,7 +151,7 @@ int BN_sub_word(BIGNUM *a, BN_ULONG w)
     /* handle 'a' when negative */
     if (a->neg) {
         a->neg = 0;
-        i = BN_add_word(a, w);
+        i = ossl_bn_add_word_reference(a, w);
         a->neg = 1;
         return i;
     }
@@ -177,7 +178,7 @@ int BN_sub_word(BIGNUM *a, BN_ULONG w)
     return 1;
 }
 
-int BN_mul_word(BIGNUM *a, BN_ULONG w)
+int ossl_bn_mul_word_reference(BIGNUM *a, BN_ULONG w)
 {
     BN_ULONG ll;
 
@@ -197,4 +198,44 @@ int BN_mul_word(BIGNUM *a, BN_ULONG w)
     }
     bn_check_top(a);
     return 1;
+}
+
+static int bn_addsub_word_radix28(BIGNUM *a, BN_ULONG w, int subtract)
+{
+    BIGNUM word;
+
+    w &= BN_MASK2;
+    if (w == 0)
+        return 1;
+    memset(&word, 0, sizeof(word));
+    word.d = &w;
+    word.dmax = 1;
+    word.top = 1;
+    word.flags = BN_FLG_STATIC_DATA;
+    return subtract ? BN_sub(a, a, &word) : BN_add(a, a, &word);
+}
+
+BN_ULONG BN_mod_word(const BIGNUM *a, BN_ULONG w)
+{
+    return ossl_bn_div_word_radix28(a, w, 0);
+}
+
+BN_ULONG BN_div_word(BIGNUM *a, BN_ULONG w)
+{
+    return ossl_bn_div_word_radix28(a, w, 1);
+}
+
+int BN_add_word(BIGNUM *a, BN_ULONG w)
+{
+    return bn_addsub_word_radix28(a, w, 0);
+}
+
+int BN_sub_word(BIGNUM *a, BN_ULONG w)
+{
+    return bn_addsub_word_radix28(a, w, 1);
+}
+
+int BN_mul_word(BIGNUM *a, BN_ULONG w)
+{
+    return ossl_bn_mul_word_radix28(a, w);
 }

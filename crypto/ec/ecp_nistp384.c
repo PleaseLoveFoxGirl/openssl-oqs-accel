@@ -1550,7 +1550,9 @@ const EC_METHOD *ossl_ec_GFp_nistp384_method(void)
         0 /* ladder_post */
     };
 
-    return &ret;
+    (void)ret;
+    /* OOA: keep the method identity, execute through rewritten BN arithmetic. */
+    return EC_GFp_mont_method();
 }
 
 /******************************************************************************/

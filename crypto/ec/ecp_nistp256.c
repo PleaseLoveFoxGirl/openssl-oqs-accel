@@ -1827,7 +1827,9 @@ const EC_METHOD *EC_GFp_nistp256_method(void)
         0 /* ladder_post */
     };
 
-    return &ret;
+    (void)ret;
+    /* OOA: keep the method identity, execute through rewritten BN arithmetic. */
+    return EC_GFp_mont_method();
 }
 
 /******************************************************************************/

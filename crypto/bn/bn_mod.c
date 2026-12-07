@@ -51,7 +51,7 @@ int BN_mod_add(BIGNUM *r, const BIGNUM *a, const BIGNUM *b, const BIGNUM *m,
  * which is replaced with addition, subtracting modulus, and conditional
  * move depending on whether or not subtraction borrowed.
  */
-int bn_mod_add_fixed_top(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
+int bn_mod_add_fixed_top_reference(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
     const BIGNUM *m)
 {
     size_t i, ai, bi, mtop = m->top;
@@ -133,7 +133,7 @@ int BN_mod_sub(BIGNUM *r, const BIGNUM *a, const BIGNUM *b, const BIGNUM *m,
  *
  * Thus it takes up to two conditional additions to make |r| positive.
  */
-int bn_mod_sub_fixed_top(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
+int bn_mod_sub_fixed_top_reference(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
     const BIGNUM *m)
 {
     size_t i, ai, bi, mtop = m->top;
@@ -200,6 +200,18 @@ int BN_mod_sub_quick(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
     if (r->neg)
         return BN_add(r, r, m);
     return 1;
+}
+
+int bn_mod_add_fixed_top(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
+    const BIGNUM *m)
+{
+    return ossl_bn_mod_add_radix28(r, a, b, m);
+}
+
+int bn_mod_sub_fixed_top(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
+    const BIGNUM *m)
+{
+    return ossl_bn_mod_sub_radix28(r, a, b, m);
 }
 
 /* slow but works */

@@ -648,6 +648,59 @@ void bn_init(BIGNUM *a);
 void bn_mul_normal(BN_ULONG *r, BN_ULONG *a, int na, BN_ULONG *b, int nb);
 int ossl_bn_mul_radix28(BN_ULONG *r, int rn,
     const BN_ULONG *a, int na, const BN_ULONG *b, int nb, BN_CTX *ctx);
+int ossl_bn_uadd_radix28(BIGNUM *r, const BIGNUM *a, const BIGNUM *b);
+int ossl_bn_usub_radix28(BIGNUM *r, const BIGNUM *a, const BIGNUM *b);
+int ossl_bn_div_radix28(BIGNUM *dv, BIGNUM *rm, const BIGNUM *num,
+    const BIGNUM *divisor, BN_CTX *ctx);
+int ossl_bn_mod_add_radix28(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
+    const BIGNUM *m);
+int ossl_bn_mod_sub_radix28(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
+    const BIGNUM *m);
+int ossl_bn_lshift_radix28(BIGNUM *r, const BIGNUM *a, int n);
+int ossl_bn_rshift_radix28(BIGNUM *r, const BIGNUM *a, int n);
+int ossl_bn_from_mont_radix28(BIGNUM *ret, BIGNUM *r, BN_MONT_CTX *mont);
+int ossl_bn_from_mont_word_reference(BIGNUM *ret, BIGNUM *r,
+                                     BN_MONT_CTX *mont);
+int ossl_bn_gf2m_add_radix28(BIGNUM *r, const BIGNUM *a, const BIGNUM *b);
+int ossl_bn_gf2m_mod_radix28(BIGNUM *r, const BIGNUM *a, const int p[]);
+int ossl_bn_gf2m_mul_radix28(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
+                             const int p[], BN_CTX *ctx);
+int ossl_bn_gf2m_add_reference(BIGNUM *r, const BIGNUM *a, const BIGNUM *b);
+int ossl_bn_gf2m_mod_reference(BIGNUM *r, const BIGNUM *a, const int p[]);
+int ossl_bn_gf2m_mul_reference(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
+                               const int p[], BN_CTX *ctx);
+int ossl_bn_gf2m_sqr_reference(BIGNUM *r, const BIGNUM *a, const int p[],
+                               BN_CTX *ctx);
+int ossl_bn_nist_mod_192_reference(BIGNUM *r, const BIGNUM *a,
+                                   const BIGNUM *field, BN_CTX *ctx);
+int ossl_bn_nist_mod_224_reference(BIGNUM *r, const BIGNUM *a,
+                                   const BIGNUM *field, BN_CTX *ctx);
+int ossl_bn_nist_mod_256_reference(BIGNUM *r, const BIGNUM *a,
+                                   const BIGNUM *field, BN_CTX *ctx);
+int ossl_bn_nist_mod_384_reference(BIGNUM *r, const BIGNUM *a,
+                                   const BIGNUM *field, BN_CTX *ctx);
+int ossl_bn_nist_mod_521_reference(BIGNUM *r, const BIGNUM *a,
+                                   const BIGNUM *field, BN_CTX *ctx);
+int ossl_bn_mod_exp_mont_word_reference(BIGNUM *rr, BN_ULONG a,
+                                        const BIGNUM *p, const BIGNUM *m,
+                                        BN_CTX *ctx, BN_MONT_CTX *in_mont);
+int ossl_bn_mul_word_radix28(BIGNUM *a, BN_ULONG w);
+BN_ULONG ossl_bn_div_word_radix28(const BIGNUM *a, BN_ULONG w, int modify);
+int ossl_bn_uadd_reference(BIGNUM *r, const BIGNUM *a, const BIGNUM *b);
+int ossl_bn_usub_reference(BIGNUM *r, const BIGNUM *a, const BIGNUM *b);
+int bn_div_fixed_top_reference(BIGNUM *dv, BIGNUM *rm, const BIGNUM *num,
+    const BIGNUM *divisor, BN_CTX *ctx);
+int bn_mod_add_fixed_top_reference(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
+    const BIGNUM *m);
+int bn_mod_sub_fixed_top_reference(BIGNUM *r, const BIGNUM *a, const BIGNUM *b,
+    const BIGNUM *m);
+int bn_lshift_fixed_top_reference(BIGNUM *r, const BIGNUM *a, int n);
+int bn_rshift_fixed_top_reference(BIGNUM *r, const BIGNUM *a, int n);
+BN_ULONG ossl_bn_mod_word_reference(const BIGNUM *a, BN_ULONG w);
+BN_ULONG ossl_bn_div_word_reference(BIGNUM *a, BN_ULONG w);
+int ossl_bn_add_word_reference(BIGNUM *a, BN_ULONG w);
+int ossl_bn_sub_word_reference(BIGNUM *a, BN_ULONG w);
+int ossl_bn_mul_word_reference(BIGNUM *a, BN_ULONG w);
 void bn_mul_comba8(BN_ULONG *r, BN_ULONG *a, BN_ULONG *b);
 void bn_mul_comba4(BN_ULONG *r, BN_ULONG *a, BN_ULONG *b);
 void bn_sqr_normal(BN_ULONG *r, const BN_ULONG *a, int n, BN_ULONG *tmp);
