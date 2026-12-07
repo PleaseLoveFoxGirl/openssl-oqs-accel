@@ -28,7 +28,7 @@ int bn_sqr_fixed_top(BIGNUM *r, const BIGNUM *a, BN_CTX *ctx)
 {
     int max, al;
     int ret = 0;
-    BIGNUM *tmp, *rr;
+    BIGNUM *rr;
 
     bn_check_top(a);
 
@@ -38,58 +38,18 @@ int bn_sqr_fixed_top(BIGNUM *r, const BIGNUM *a, BN_CTX *ctx)
         r->neg = 0;
         return 1;
     }
+    if (al > INT_MAX / 2)
+        return 0;
 
     BN_CTX_start(ctx);
     rr = (a != r) ? r : BN_CTX_get(ctx);
-    tmp = BN_CTX_get(ctx);
-    if (rr == NULL || tmp == NULL)
+    if (rr == NULL)
         goto err;
 
     max = 2 * al; /* Non-zero (from above) */
-    if (bn_wexpand(rr, max) == NULL)
+    if (bn_wexpand(rr, max) == NULL
+        || !ossl_bn_mul_radix28(rr->d, max, a->d, al, a->d, al, ctx))
         goto err;
-
-    if (al == 4) {
-#ifdef OPENSSL_SMALL_FOOTPRINT
-        BN_ULONG t[8];
-        bn_sqr_normal(rr->d, a->d, 4, t);
-#else
-        bn_sqr_comba4(rr->d, a->d);
-#endif
-    } else if (al == 8) {
-#ifdef OPENSSL_SMALL_FOOTPRINT
-        BN_ULONG t[16];
-        bn_sqr_normal(rr->d, a->d, 8, t);
-#else
-        bn_sqr_comba8(rr->d, a->d);
-#endif
-    } else {
-#ifdef OPENSSL_SMALL_FOOTPRINT
-        if (bn_wexpand(tmp, max) == NULL)
-            goto err;
-        bn_sqr_normal(rr->d, a->d, al, tmp->d);
-#else
-        if (al < BN_SQR_RECURSIVE_SIZE_NORMAL) {
-            BN_ULONG t[BN_SQR_RECURSIVE_SIZE_NORMAL * 2];
-            bn_sqr_normal(rr->d, a->d, al, t);
-        } else {
-            int j, k;
-
-            j = BN_num_bits_word((BN_ULONG)al);
-            j = 1 << (j - 1);
-            k = j + j;
-            if (al == j) {
-                if (bn_wexpand(tmp, k * 2) == NULL)
-                    goto err;
-                bn_sqr_recursive(rr->d, a->d, al, tmp->d);
-            } else {
-                if (bn_wexpand(tmp, max) == NULL)
-                    goto err;
-                bn_sqr_normal(rr->d, a->d, al, tmp->d);
-            }
-        }
-#endif
-    }
 
     rr->neg = 0;
     rr->top = max;
@@ -100,7 +60,6 @@ int bn_sqr_fixed_top(BIGNUM *r, const BIGNUM *a, BN_CTX *ctx)
     ret = 1;
 err:
     bn_check_top(rr);
-    bn_check_top(tmp);
     BN_CTX_end(ctx);
     return ret;
 }

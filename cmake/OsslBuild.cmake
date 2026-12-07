@@ -21,15 +21,51 @@ if(NOT DEFINED OSSL_LOG OR OSSL_LOG STREQUAL "")
   set(OSSL_LOG "${OSSL_BUILD_DIR}/openssl-build.log")
 endif()
 
-execute_process(
-  COMMAND "${OSSL_MAKE}" ${_make_args} ${_target_args}
-  WORKING_DIRECTORY "${OSSL_BUILD_DIR}"
-  RESULT_VARIABLE _rc
-  OUTPUT_VARIABLE _out
-  ERROR_VARIABLE  _err)
-file(WRITE "${OSSL_LOG}" "${_out}\n${_err}")
+set(_combined_log "")
+set(_reconfigure_retries 0)
+while(1)
+  execute_process(
+    COMMAND "${OSSL_MAKE}" ${_make_args} ${_target_args}
+    WORKING_DIRECTORY "${OSSL_BUILD_DIR}"
+    RESULT_VARIABLE _rc
+    OUTPUT_VARIABLE _out
+    ERROR_VARIABLE  _err)
+  string(APPEND _combined_log "${_out}\n${_err}")
+  file(WRITE "${OSSL_LOG}" "${_combined_log}")
 
-if(NOT _rc EQUAL 0)
-  message(FATAL_ERROR "OsslBuild: make failed (${_rc}), see ${OSSL_LOG}")
+  if(_rc EQUAL 0)
+    break()
+  endif()
+
+  # OpenSSL intentionally exits after regenerating configdata.pm/makefile.
+  # Retry only that explicit protocol, with a hard bound; all other errors
+  # retain their original exit status and fail immediately.
+  if(_reconfigure_retries LESS 2
+     AND "${_out}\n${_err}" MATCHES "Please run the same make command again")
+    math(EXPR _reconfigure_retries "${_reconfigure_retries} + 1")
+    if(EXISTS "${OSSL_BUILD_DIR}/configdata.pm")
+      file(TOUCH "${OSSL_BUILD_DIR}/configdata.pm")
+    endif()
+    foreach(_makefile makefile Makefile)
+      if(EXISTS "${OSSL_BUILD_DIR}/${_makefile}")
+        file(TOUCH "${OSSL_BUILD_DIR}/${_makefile}")
+      endif()
+    endforeach()
+    message(STATUS "OsslBuild: retrying after OpenSSL reconfiguration")
+  else()
+    message(FATAL_ERROR "OsslBuild: make failed (${_rc}), see ${OSSL_LOG}")
+  endif()
+endwhile()
+
+# A successful make has consumed all build.info changes.  NMAKE otherwise
+# re-enters configdata.pm forever because `configdata.pm -r` regenerates the
+# makefile without refreshing configdata.pm itself.
+if(EXISTS "${OSSL_BUILD_DIR}/configdata.pm")
+  file(TOUCH "${OSSL_BUILD_DIR}/configdata.pm")
 endif()
+foreach(_makefile makefile Makefile)
+  if(EXISTS "${OSSL_BUILD_DIR}/${_makefile}")
+    file(TOUCH "${OSSL_BUILD_DIR}/${_makefile}")
+  endif()
+endforeach()
 message(STATUS "OsslBuild: succeeded; log: ${OSSL_LOG}")

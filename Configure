@@ -17,6 +17,7 @@ use lib "$FindBin::Bin/util/perl";
 use File::Basename;
 use File::Spec::Functions qw/:DEFAULT abs2rel rel2abs splitdir/;
 use File::Path qw/mkpath/;
+use File::Copy qw/copy/;
 use OpenSSL::fallback "$FindBin::Bin/external/perl/MODULES.txt";
 use OpenSSL::Glob;
 use OpenSSL::Template;
@@ -3300,7 +3301,13 @@ $configdata_tmpl->fill_in(
 ) or die $Text::Template::ERROR;
 close CONFIGDATA;
 
-rename "$configdata_outname.new", $configdata_outname;
+if (!rename "$configdata_outname.new", $configdata_outname) {
+    # Windows rename() may not replace an existing destination.
+    copy "$configdata_outname.new", $configdata_outname
+        or die "Can't replace $configdata_outname: $!";
+    unlink "$configdata_outname.new"
+        or die "Can't remove $configdata_outname.new: $!";
+}
 if ($builder_platform eq 'unix') {
     my $mode = (0755 & ~umask);
     chmod $mode, 'configdata.pm'

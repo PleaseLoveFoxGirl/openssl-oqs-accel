@@ -499,11 +499,6 @@ int bn_mul_fixed_top(BIGNUM *r, const BIGNUM *a, const BIGNUM *b, BN_CTX *ctx)
     int ret = 0;
     int top, al, bl;
     BIGNUM *rr;
-#if !defined(OPENSSL_SMALL_FOOTPRINT)
-    int i;
-    BIGNUM *t = NULL;
-    int j = 0, k;
-#endif
 
     bn_check_top(a);
     bn_check_top(b);
@@ -516,83 +511,22 @@ int bn_mul_fixed_top(BIGNUM *r, const BIGNUM *a, const BIGNUM *b, BN_CTX *ctx)
         BN_zero(r);
         return 1;
     }
+    if (al > INT_MAX - bl)
+        return 0;
     top = al + bl;
 
     BN_CTX_start(ctx);
     if ((r == a) || (r == b)) {
         if ((rr = BN_CTX_get(ctx)) == NULL)
             goto err;
-    } else
+    } else {
         rr = r;
-
-#if !defined(OPENSSL_SMALL_FOOTPRINT)
-    i = al - bl;
-
-    if (i == 0) {
-#if 0
-        if (al == 4) {
-            if (bn_wexpand(rr, 8) == NULL)
-                goto err;
-            rr->top = 8;
-            bn_mul_comba4(rr->d, a->d, b->d);
-            goto end;
-        }
-#endif
-        if (al == 8) {
-            if (bn_wexpand(rr, 16) == NULL)
-                goto err;
-            rr->top = 16;
-            bn_mul_comba8(rr->d, a->d, b->d);
-            goto end;
-        }
     }
 
-    if ((al >= BN_MULL_SIZE_NORMAL) && (bl >= BN_MULL_SIZE_NORMAL)) {
-        if (i >= -1 && i <= 1) {
-            /*
-             * Find out the power of two lower or equal to the longest of the
-             * two numbers
-             */
-            if (i >= 0) {
-                j = BN_num_bits_word((BN_ULONG)al);
-            }
-            if (i == -1) {
-                j = BN_num_bits_word((BN_ULONG)bl);
-            }
-            j = 1 << (j - 1);
-            assert(j <= al || j <= bl);
-            k = j + j;
-            t = BN_CTX_get(ctx);
-            if (t == NULL)
-                goto err;
-            if (al > j || bl > j) {
-                if (bn_wexpand(t, k * 4) == NULL)
-                    goto err;
-                if (bn_wexpand(rr, k * 4) == NULL)
-                    goto err;
-                bn_mul_part_recursive(rr->d, a->d, b->d,
-                    j, al - j, bl - j, t->d);
-            } else { /* al <= j || bl <= j */
-
-                if (bn_wexpand(t, k * 2) == NULL)
-                    goto err;
-                if (bn_wexpand(rr, k * 2) == NULL)
-                    goto err;
-                bn_mul_recursive(rr->d, a->d, b->d, j, al - j, bl - j, t->d);
-            }
-            rr->top = top;
-            goto end;
-        }
-    }
-#endif /* OPENSSL_SMALL_FOOTPRINT */
-    if (bn_wexpand(rr, top) == NULL)
+    if (bn_wexpand(rr, top) == NULL
+        || !ossl_bn_mul_radix28(rr->d, top, a->d, al, b->d, bl, ctx))
         goto err;
     rr->top = top;
-    bn_mul_normal(rr->d, a->d, al, b->d, bl);
-
-#if !defined(OPENSSL_SMALL_FOOTPRINT)
-end:
-#endif
     rr->neg = a->neg ^ b->neg;
     rr->flags |= BN_FLG_FIXED_TOP;
     if (r != rr && BN_copy(r, rr) == NULL)
