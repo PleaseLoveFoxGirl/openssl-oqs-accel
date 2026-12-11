@@ -1,0 +1,35 @@
+# Copyright 2026 The OpenSSL Project Authors. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Supply-chain locks
+on:
+  pull_request:
+  push:
+    paths:
+      - '.github/workflows/**'
+      - 'scripts/vendors.tsv'
+      - 'scripts/fetch-vendors.*'
+      - 'scripts/verify-supply-chain.py'
+      - 'scripts/test-fetch-vendors.py'
+      - '.gitmodules'
+      - 'oqs-provider/.github/workflows/**'
+      - 'liboqs/.github/workflows/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Verify immutable action and vendor locks
+        run: python scripts/verify-supply-chain.py --check-checkouts
+      - name: Test fetch verification and non-destructive failure paths
+        run: python scripts/test-fetch-vendors.py

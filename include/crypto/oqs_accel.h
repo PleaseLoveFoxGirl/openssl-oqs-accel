@@ -15,14 +15,18 @@
 # include "crypto/ml_kem.h"
 
 /*
- * Optional liboqs ML-KEM backend. Each variant and operation is enabled only
- * after deterministic interoperability checks and a local timing comparison.
- * Random inputs always originate from OpenSSL, including seed-only key import.
+ * Optional liboqs ML-KEM backend. Only exact FIPS 203 ML-KEM names and layouts
+ * are accepted. Deterministic interoperability checks and a fresh pairwise
+ * consistency test gate key generation; timing comparisons are opt-in through
+ * OPENSSL_OQS_ACCEL_BENCH=1. Random inputs always originate from OpenSSL.
  * Every function returns 0 when the caller must use the native implementation.
  * FIPS provider builds contain stubs, keeping liboqs outside the FIPS boundary.
  *
  * Set OPENSSL_OQS_ACCEL to "0" or "off" to disable the backend at runtime.
+ * Failed acceleration leaves no partial key or output and falls back natively.
  */
+/* Internal test/status hook; 1 means deterministic gates accepted keygen. */
+int ossl_oqs_ml_kem_genkey_active(int evp_type);
 int ossl_oqs_ml_kem_genkey(uint8_t *pubenc, size_t publen, ML_KEM_KEY *key);
 int ossl_oqs_ml_kem_encap_seed(uint8_t *ctext, size_t clen,
                                uint8_t *shared_secret, size_t slen,

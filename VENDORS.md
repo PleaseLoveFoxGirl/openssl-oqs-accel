@@ -29,7 +29,9 @@ Linux / macOS：
 bash scripts/fetch-vendors.sh
 ```
 
-脚本内置与下表一致的 URL、锁定提交和分支，逐个 clone 并 `git checkout <sha>`；已存在的目录会校验并切到锁定提交，可重复执行。
+两套脚本统一读取 `scripts/vendors.tsv`（URL、完整提交、克隆分支的唯一清单），逐个 clone 并以 detached HEAD 检出锁定提交。已存在的目录必须是独立 Git 检出，且 `origin` URL、最终 `HEAD` 与清单完全一致；否则立即失败退出。脚本绝不删除、清理或重置已有目录，发现本地修改／未跟踪文件时拒绝覆盖。默认复用本地对象，必要时仅拉取缺失的锁定提交；设置 `OOA_VENDOR_FETCH=1` 可主动刷新远端（失败同样立即退出）。
+
+在改动 vendor 清单或 GitHub Actions 后，运行 `python3 scripts/verify-supply-chain.py`。它校验清单、`.gitmodules` 与 Git 索引一致性，并确保主工程、`liboqs`、`oqs-provider` 的外部 Actions 全部固定到 40 位提交。已安装的依赖可增加 `--check-checkouts` 验证实际 `HEAD` 与 `origin`。更新清单时必须同时更新 `.gitmodules` 和 Git 索引中的 submodule 指针，并复核下表；标签或分支名不能替代不可变提交。
 
 ## 上游登记的 submodule（OpenSSL 原生）
 
@@ -51,7 +53,7 @@ bash scripts/fetch-vendors.sh
 | `tlsfuzzer` | https://github.com/tlsfuzzer/tlsfuzzer | `61f45d9701294fd87ef92d2a7e3dfb076653a562` |
 | `tlslite-ng` | https://github.com/tlsfuzzer/tlslite-ng | `77ef321dde1a9e6bcf94d73c80f8789a770d8031` |
 | `wycheproof` | https://github.com/google/wycheproof | `3fa63dd0344abb611f1fb1d77e119938603ea230` |
-| `zlib` | https://github.com/madler/zlib.git | `617e19a81f38c15ff04de9f8682f42ad8a8ffd1` |
+| `zlib` | https://github.com/madler/zlib.git | `617e19a81f38c15ff04de9f86882f42ad8a8ffd1` |
 | `zstd` | https://github.com/meta/zstd.git | `439044eeb3394184e36bba7a6b60498c3bc7f9dc` |
 
 ## 手动引入的安全 / 数学加速依赖

@@ -1,0 +1,15 @@
+OOA_1.0 {
+    global:
+        ooa_public_key_size;
+        ooa_secret_key_size;
+        ooa_ciphertext_size;
+        ooa_shared_secret_size;
+        ooa_keypair;
+        ooa_keypair_derand;
+        ooa_encapsulate;
+        ooa_encapsulate_derand;
+        ooa_decapsulate;
+        ooa_selftest;
+        ooa_default_platform;
+    local: *;
+};

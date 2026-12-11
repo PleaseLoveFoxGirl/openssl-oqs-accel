@@ -57,15 +57,18 @@ while(1)
   endif()
 endwhile()
 
-# A successful make has consumed all build.info changes.  NMAKE otherwise
-# re-enters configdata.pm forever because `configdata.pm -r` regenerates the
-# makefile without refreshing configdata.pm itself.
-if(EXISTS "${OSSL_BUILD_DIR}/configdata.pm")
-  file(TOUCH "${OSSL_BUILD_DIR}/configdata.pm")
-endif()
-foreach(_makefile makefile Makefile)
-  if(EXISTS "${OSSL_BUILD_DIR}/${_makefile}")
-    file(TOUCH "${OSSL_BUILD_DIR}/${_makefile}")
+# Only an actual reconfiguration needs timestamp normalization: NMAKE otherwise
+# re-enters configdata.pm because `configdata.pm -r` does not refresh it.
+# Doing this after every ordinary target would make all generated dependency
+# files older than the makefile and force a full dependency scan next time.
+if(_reconfigure_retries GREATER 0)
+  if(EXISTS "${OSSL_BUILD_DIR}/configdata.pm")
+    file(TOUCH "${OSSL_BUILD_DIR}/configdata.pm")
   endif()
-endforeach()
+  foreach(_makefile makefile Makefile)
+    if(EXISTS "${OSSL_BUILD_DIR}/${_makefile}")
+      file(TOUCH "${OSSL_BUILD_DIR}/${_makefile}")
+    endif()
+  endforeach()
+endif()
 message(STATUS "OsslBuild: succeeded; log: ${OSSL_LOG}")

@@ -24,7 +24,7 @@
 	url = https://github.com/tlsfuzzer/tlslite-ng
 [submodule "oqs-provider"]
 	path = oqs-provider
-	url = https://github.com/open-quantum-safe/oqs-provider.git
+	url = https://github.com/PleaseLoveFoxGirl/oqs-provider.git
 [submodule "cloudflare-quiche"]
 	path = cloudflare-quiche
 	url = https://github.com/cloudflare/quiche
@@ -46,7 +46,7 @@
 	url = https://github.com/meta/zstd.git
 [submodule "liboqs"]
 	path = liboqs
-	url = https://github.com/open-quantum-safe/liboqs.git
+	url = https://github.com/PleaseLoveFoxGirl/liboqs.git
 [submodule "perl5"]
 	path = perl5
 	url = https://github.com/Perl/perl5.git
@@ -56,3 +56,46 @@
 [submodule "brotli"]
 	path = brotli
 	url = https://github.com/google/brotli.git
+
+[submodule "math/bandicoot-code"]
+	path = math/bandicoot-code
+	url = https://gitlab.com/bandicoot-lib/bandicoot-code.git
+	branch = unstable
+[submodule "math/carma"]
+	path = math/carma
+	url = https://github.com/RUrlus/carma.git
+	branch = stable
+[submodule "math/ensmallen"]
+	path = math/ensmallen
+	url = https://github.com/mlpack/ensmallen.git
+	branch = master
+[submodule "math/mlpack"]
+	path = math/mlpack
+	url = https://github.com/mlpack/mlpack.git
+	branch = master
+[submodule "math/OpenBLAS"]
+	path = math/OpenBLAS
+	url = https://github.com/OpenMathLib/OpenBLAS.git
+	branch = develop
+[submodule "security/liboqs"]
+	path = security/liboqs
+	url = https://github.com/open-quantum-safe/liboqs.git
+	branch = main
+[submodule "security/mbedtls"]
+	path = security/mbedtls
+	url = https://github.com/Mbed-TLS/mbedtls.git
+	branch = development
+[submodule "security/openssl"]
+	path = security/openssl
+	url = https://github.com/openssl/openssl.git
+	branch = master
+[submodule "security/wolfssl"]
+	path = security/wolfssl
+	url = https://gitee.com/wellstudy0806/wolfssl.git
+	branch = master
+[submodule "PQSeal"]
+	path = PQSeal
+	url = https://github.com/PleaseLoveFoxGirl/PQSeal
+[submodule "lib_math_security"]
+	path = lib_math_security
+	url = https://github.com/PleaseLoveFoxGirl/lib_math_security.git

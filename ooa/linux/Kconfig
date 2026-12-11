@@ -1,0 +1,8 @@
+config OOA
+	tristate "OOA portable ML-KEM service"
+	depends on CRYPTO
+	help
+	  Portable FIPS 203 ML-KEM-512/768/1024 with pairwise consistency
+	  testing. The default adapter uses GFP_KERNEL and the kernel RNG.
+	  Selecting m builds ooa.ko; selecting y links the service into vmlinux.
+	  Neither choice installs or loads a module by itself.

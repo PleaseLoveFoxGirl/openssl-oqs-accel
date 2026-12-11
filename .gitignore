@@ -600,3 +600,11 @@ depend
 *.zip
 *.7z
 *.gz
+
+# Local build/test trees are never source deliverables.
+/build-deep/
+/ooa/build-*/
+/.fetch-fixture-*/
+!ooa/src/ooa.def
+!ooa/src/ooa.map
+!ooa/win-kernel/ooa_wdk.def

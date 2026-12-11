@@ -22,7 +22,7 @@
 > 本 README 将**实际编写的代码**、**上游保留内容**、**验证结果**和**后续 Doing** 严格分开。不会用测试数量替代实现范围，也不会把路线图标成已完成。
 
 > [!NOTE]
-> 本次提交是 **README-only 文档提交**：完整源码增量已包含在上一提交 `912fed6` 中。本次只重写 README，不重复制造无变化的源码提交，不覆盖或重写仓库历史。
+> 当前版本同时包含 radix-2²⁸ BN 内核、可选 ML-KEM 加速后端、可移植 OOA 核心及 Linux／Windows 双内核实现。两个修改过的核心子包使用本账号仓库并锁定完整提交；请用 `git clone --recursive` 获取全量源码。
 
 ---
 
@@ -35,6 +35,79 @@
 - [构建与复验](#-构建与复验)
 - [其他内容与 Doing](#-其他内容与-doing)
 - [文件索引](#-文件索引)
+
+---
+
+## 🚀 当前交付：ML-KEM 与 OOA 双内核
+
+### 全量源码
+
+```sh
+git clone --recursive https://github.com/PleaseLoveFoxGirl/openssl-oqs-accel.git
+cd openssl-oqs-accel
+# 已克隆但未初始化子模块时：
+git submodule update --init --recursive
+```
+
+- `ooa/`：可独立构建的 ML-KEM-512／768／1024、FIPS 203 自测、随机源与分配适配器。
+- `crypto/oqs_accel/`：OpenSSL 原生 ML-KEM 的可选 liboqs 加速层；互操作检查或 PCT 失败时回退原生实现，随机输入始终由 OpenSSL 提供。
+- `crypto/objects/obj_dat.c`、`crypto/provider_core.c`：OID 注册事务、严格幂等重试与真实冲突拒绝。
+- `liboqs/`、`oqs-provider/`：完整子模块源码，分别锁定到本账号仓库的硬化提交；其余依赖同样锁定完整提交。
+
+### 公开 ABI 与符号边界
+
+| 目标 | 产物 | 公共 C ABI |
+| --- | --- | --- |
+| Linux／Windows 用户态 | 静态库、共享库 | 10 项，含 `ooa_default_platform` |
+| Linux 内核 | `ooa.ko`、 `Module.symvers` | 11 项 `EXPORT_SYMBOL_GPL`，含 `ooa_kernel_platform` |
+| Windows 内核 | `ooa.sys`、`ooa_wdk_import.lib` | 11 项，含 `ooa_windows_kernel_platform` |
+
+公共头文件为 `ooa/include/ooa/ooa.h`。Keccak、ML-KEM 和平台内部实现不进入 DLL／驱动的导出表；Linux 构建同时逐项核验模块全局符号与 `Module.symvers`。Windows 消费驱动只从 `ooa.sys` 导入，不会误链接 `ooa.dll`。
+
+### 构建
+
+Windows 主工程需要 MSVC x64、CMake、Ninja、NASM、Perl 及锁定的子模块；先初始化 Visual Studio x64 环境：
+
+```bat
+cmake -S . -B build-deep -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSSL_ENABLE_TESTS=ON -DOSSL_WITH_OQS_PROVIDER=ON
+cmake --build build-deep --target ossl-openssl --parallel 4
+```
+
+OOA 用户态（CMake 支持 MSVC、GCC、Clang）：
+
+```sh
+cmake -S ooa -B ooa/build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build ooa/build-release --config Release
+ctest --test-dir ooa/build-release -C Release --output-on-failure
+```
+
+Linux 内核模块需要与目标内核完全匹配的构建树：
+
+```sh
+LOCALVERSION= KDIR=/lib/modules/$(uname -r)/build ./ooa/linux/build.sh
+```
+
+Windows 内核驱动需要 MSVC 与 WDK；脚本只编译和检查，不自动安装、签名或加载：
+
+```bat
+ooa\build-win-kernel.cmd
+```
+
+### 当前实测
+
+- Windows 主工程及锁定依赖完整构建、安装成功；ML-KEM 内部与 EVP 测试在 `OPENSSL_OQS_ACCEL=1` 和 `=0` 下均 `PASS`。
+- Provider 并发注册／多上下文 KEM 回归连续 100 轮通过，每轮包含顺序重试及 64 次并发往返。
+- OOA 静态／DLL 两套测试各连续 100 轮通过。
+- G001（`6.12.121+deb13-amd64`）外部消费模块加载／卸载连续 50 轮通过；另提供 B001 当前内核与 lifox `7.4.0-rc4` 目标模块。
+- E001 外部消费驱动启动／停止连续 50 轮通过；测试后已删除服务与测试证书，并恢复、重启确认 `testsigning=No`。
+- 27 个上游 vendor 锁定及 66 个工作流的外部 Action 完整 SHA 固定检查通过。
+
+### 安全边界
+
+- Windows 驱动使用**自签测试签名**验证，Linux 树外模块**未签名**；均不代表生产信任，部署前必须按目标环境重新构建、签名和验收。
+- MSVC 的 liboqs `OQS_MEM_BLACK_BOX` 已补充编译器优化屏障及宽度回归；这不是处理器内存 fence，也不构成所有算法、编译器版本或微架构的形式化常数时间证明。
+- OOA 内核默认分配／随机适配器有上下文限制：Linux 使用可睡眠的 `GFP_KERNEL`，Windows 默认适配器限 `PASSIVE_LEVEL`；其他上下文必须提供安全的自定义适配器。
+- 下方的 BN 测试数字是既有 radix-2²⁸ 基线，不能替代当前 ML-KEM／OOA 的实机结果。
 
 ---
 

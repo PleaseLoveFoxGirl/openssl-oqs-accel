@@ -99,7 +99,7 @@ if(MSVC AND _ossl_libpaths)
 endif()
 
 option(OSSL_WITH_OQS_ACCEL
-  "Use liboqs ML-KEM after deterministic self-tests and per-operation timing" ON)
+  "Use liboqs ML-KEM after deterministic self-tests and keypair PCT" ON)
 set(OSSL_OQS_CFLAGS "")
 set(OSSL_OQS_LDFLAGS "")
 set(OSSL_OQS_LDLIBS "")

@@ -2621,12 +2621,49 @@ static int core_obj_add_sigid(const OSSL_CORE_HANDLE *prov,
     return OBJ_add_sigid(sign_nid, digest_nid, pkey_nid);
 }
 
+static int core_obj_matches(const char *oid, const char *sn, const char *ln)
+{
+    ASN1_OBJECT *requested;
+    const char *actual_sn, *actual_ln;
+    int nid, ret;
+
+    if (oid == NULL || (requested = OBJ_txt2obj(oid, 1)) == NULL)
+        return 0;
+    nid = OBJ_obj2nid(requested);
+    ASN1_OBJECT_free(requested);
+    actual_sn = nid == NID_undef ? NULL : OBJ_nid2sn(nid);
+    actual_ln = nid == NID_undef ? NULL : OBJ_nid2ln(nid);
+    ret = nid != NID_undef
+        && (sn == NULL || (actual_sn != NULL && strcmp(actual_sn, sn) == 0))
+        && (ln == NULL || (actual_ln != NULL && strcmp(actual_ln, ln) == 0));
+    return ret;
+}
+
 static int core_obj_create(const OSSL_CORE_HANDLE *prov, const char *oid,
     const char *sn, const char *ln)
 {
-    /* Check if it already exists and create it if not */
-    return OBJ_txt2nid(oid) != NID_undef
-        || OBJ_create(oid, sn, ln) != NID_undef;
+    int had_errors, marked, nid;
+
+    /*
+     * Existing registrations are idempotent only when the complete mapping
+     * matches. If another thread wins the OBJ_create() race, re-check the
+     * committed object instead of reporting a spurious registration failure.
+     */
+    if (core_obj_matches(oid, sn, ln))
+        return 1;
+    had_errors = ERR_peek_error() != 0;
+    marked = ERR_set_mark();
+    nid = OBJ_create(oid, sn, ln);
+    if (nid != NID_undef || core_obj_matches(oid, sn, ln)) {
+        if (marked)
+            ERR_pop_to_mark();
+        else if (nid == NID_undef && !had_errors)
+            ERR_clear_error();
+        return 1;
+    }
+    if (marked)
+        ERR_clear_last_mark(); /* Preserve the real registration error. */
+    return 0;
 }
 #endif /* FIPS_MODULE */
 

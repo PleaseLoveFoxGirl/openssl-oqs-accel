@@ -4,6 +4,7 @@
 #      git submodule update --init
 #      cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 #      cmake --build build --config Release --target openssl-all
+#      ooa/build-win.cmd also builds standalone OOA libraries and tests.
 #
 #  Stages, in order:
 #      1. tools : nasm + perl            (built from source when missing)
@@ -39,6 +40,7 @@ include(OsslPlatform)   # staging layout, vcvars, command wrapping
 include(OsslTools)      # perl + nasm
 include(OsslDeps)       # zlib + zstd + liboqs
 include(OsslOpenSSL)    # the Configure/build stage
+include(OqsProvider)    # hardened OOA + optional OpenSSL provider
 
 # ---------------------------------------------------------------------------
 # submodule sanity check

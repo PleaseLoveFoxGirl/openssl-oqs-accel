@@ -40,7 +40,7 @@ struct added_obj_st {
 
 static unsigned long added_obj_hash(const ADDED_OBJ *ca);
 static int added_obj_cmp(const ADDED_OBJ *ca, const ADDED_OBJ *cb);
-static int add_object(const ASN1_OBJECT *obj, int indirect);
+static int add_object(const ASN1_OBJECT *obj, int indirect, int lock);
 
 static LHASH_OF(ADDED_OBJ) *added = NULL;
 static CRYPTO_RWLOCK *ossl_obj_lock = NULL;
@@ -235,20 +235,37 @@ void ossl_obj_cleanup_int(void)
     objs_free_locks();
 }
 
-int OBJ_new_nid(int num)
+static int obj_new_nid(int num, int lock)
 {
     static TSAN_QUALIFIER int new_nid = NUM_NID;
-#ifdef TSAN_REQUIRES_LOCKING
     int i;
 
-    ossl_obj_write_lock();
+#ifdef TSAN_REQUIRES_LOCKING
+    /* OBJ_create() already holds ossl_obj_lock. A separate NID lock avoids
+     * recursive acquisition on platforms without native atomic operations. */
+    if (lock && !CRYPTO_THREAD_write_lock(ossl_obj_nid_lock))
+        return NID_undef;
     i = new_nid;
     new_nid += num;
-    ossl_obj_unlock();
+    if (lock)
+        CRYPTO_THREAD_unlock(ossl_obj_nid_lock);
     return i;
 #else
-    return tsan_add(&new_nid, num);
+    if (lock)
+        return tsan_add(&new_nid, num);
+    i = new_nid;
+    new_nid += num;
+    return i;
 #endif
+}
+
+int OBJ_new_nid(int num)
+{
+#ifdef TSAN_REQUIRES_LOCKING
+    if (!ossl_init_added_api())
+        return NID_undef;
+#endif
+    return obj_new_nid(num, 1);
 }
 
 ASN1_OBJECT *OBJ_nid2obj(int n)
@@ -297,7 +314,7 @@ static int obj_cmp(const ASN1_OBJECT *const *ap, const unsigned int *bp)
 
 IMPLEMENT_OBJ_BSEARCH_CMP_FN(const ASN1_OBJECT *, unsigned int, obj);
 
-static int ossl_obj_obj2nid(const ASN1_OBJECT *a)
+static int ossl_obj_obj2nid(const ASN1_OBJECT *a, int lock)
 {
     int nid = NID_undef;
     const unsigned int *op;
@@ -313,7 +330,7 @@ static int ossl_obj_obj2nid(const ASN1_OBJECT *a)
     op = OBJ_bsearch_obj(&a, obj_objs, NUM_OBJ);
     if (op != NULL)
         return nid_objs[*op].nid;
-    if (!ossl_obj_read_lock()) {
+    if (lock && !ossl_obj_read_lock()) {
         ERR_raise(ERR_LIB_OBJ, ERR_R_UNABLE_TO_GET_READ_LOCK);
         return NID_undef;
     }
@@ -322,7 +339,8 @@ static int ossl_obj_obj2nid(const ASN1_OBJECT *a)
     adp = lh_ADDED_OBJ_retrieve(added, &ad);
     if (adp != NULL)
         nid = adp->obj->nid;
-    ossl_obj_unlock();
+    if (lock)
+        ossl_obj_unlock();
     return nid;
 }
 
@@ -545,52 +563,52 @@ int OBJ_txt2nid(const char *s)
     return nid;
 }
 
-int OBJ_ln2nid(const char *s)
+/* The caller must hold ossl_obj_lock for reading or writing. */
+static int obj_name2nid(const char *s, int type)
 {
-    ASN1_OBJECT o;
+    ASN1_OBJECT o = { 0 };
     const ASN1_OBJECT *oo = &o;
     ADDED_OBJ ad, *adp;
-    const unsigned int *op;
-    int nid = NID_undef;
+    const unsigned int *op = NULL;
 
-    o.ln = s;
-    op = OBJ_bsearch_ln(&oo, ln_objs, NUM_LN);
+    if (type == ADDED_LNAME) {
+        o.ln = s;
+        op = OBJ_bsearch_ln(&oo, ln_objs, NUM_LN);
+    } else {
+        o.sn = s;
+        op = OBJ_bsearch_sn(&oo, sn_objs, NUM_SN);
+    }
     if (op != NULL)
         return nid_objs[*op].nid;
+
+    ad.type = type;
+    ad.obj = &o;
+    adp = lh_ADDED_OBJ_retrieve(added, &ad);
+    return adp == NULL ? NID_undef : adp->obj->nid;
+}
+
+int OBJ_ln2nid(const char *s)
+{
+    int nid;
+
     if (!ossl_obj_read_lock()) {
         ERR_raise(ERR_LIB_OBJ, ERR_R_UNABLE_TO_GET_READ_LOCK);
         return NID_undef;
     }
-    ad.type = ADDED_LNAME;
-    ad.obj = &o;
-    adp = lh_ADDED_OBJ_retrieve(added, &ad);
-    if (adp != NULL)
-        nid = adp->obj->nid;
+    nid = obj_name2nid(s, ADDED_LNAME);
     ossl_obj_unlock();
     return nid;
 }
 
 int OBJ_sn2nid(const char *s)
 {
-    ASN1_OBJECT o;
-    const ASN1_OBJECT *oo = &o;
-    ADDED_OBJ ad, *adp;
-    const unsigned int *op;
-    int nid = NID_undef;
+    int nid;
 
-    o.sn = s;
-    op = OBJ_bsearch_sn(&oo, sn_objs, NUM_SN);
-    if (op != NULL)
-        return nid_objs[*op].nid;
     if (!ossl_obj_read_lock()) {
         ERR_raise(ERR_LIB_OBJ, ERR_R_UNABLE_TO_GET_READ_LOCK);
         return NID_undef;
     }
-    ad.type = ADDED_SNAME;
-    ad.obj = &o;
-    adp = lh_ADDED_OBJ_retrieve(added, &ad);
-    if (adp != NULL)
-        nid = adp->obj->nid;
+    nid = obj_name2nid(s, ADDED_SNAME);
     ossl_obj_unlock();
     return nid;
 }
@@ -695,20 +713,13 @@ int OBJ_create(const char *oid, const char *sn, const char *ln)
         return NID_undef;
     }
 
-    /* Check to see if short or long name already present */
-    if ((sn != NULL && OBJ_sn2nid(sn) != NID_undef)
-        || (ln != NULL && OBJ_ln2nid(ln) != NID_undef)) {
-        ERR_raise(ERR_LIB_OBJ, OBJ_R_OID_EXISTS);
-        return NID_undef;
-    }
-
+    /* Parsing may call OBJ_obj2nid() from the ASN.1 decoder. Do it before
+     * taking the write lock, which is not recursive. */
     if (oid != NULL) {
-        /* Convert numerical OID string to an ASN1_OBJECT structure */
         tmpoid = OBJ_txt2obj(oid, 1);
         if (tmpoid == NULL)
             return NID_undef;
     } else {
-        /* Create a no-OID ASN1_OBJECT */
         tmpoid = ossl_asn1_object_new();
         if (tmpoid == NULL) {
             ERR_raise(ERR_LIB_OBJ, ERR_R_ASN1_LIB);
@@ -716,9 +727,24 @@ int OBJ_create(const char *oid, const char *sn, const char *ln)
         }
     }
 
+    /* Serialize the entire lookup, NID allocation and insertion transaction.
+     * The lookup helpers below are no-lock forms used under this write lock. */
+    if (!ossl_obj_write_lock()) {
+        ERR_raise(ERR_LIB_OBJ, ERR_R_UNABLE_TO_GET_WRITE_LOCK);
+        ASN1_OBJECT_free(tmpoid);
+        return NID_undef;
+    }
+
+    /* Check to see if short or long name already present */
+    if ((sn != NULL && obj_name2nid(sn, ADDED_SNAME) != NID_undef)
+        || (ln != NULL && obj_name2nid(ln, ADDED_LNAME) != NID_undef)) {
+        ERR_raise(ERR_LIB_OBJ, OBJ_R_OID_EXISTS);
+        goto err;
+    }
+
     /* If NID is not NID_undef then object already exists */
     if (oid != NULL
-        && ossl_obj_obj2nid(tmpoid) != NID_undef) {
+        && ossl_obj_obj2nid(tmpoid, 0) != NID_undef) {
         ERR_raise(ERR_LIB_OBJ, OBJ_R_OID_EXISTS);
         goto err;
     }
@@ -727,13 +753,14 @@ int OBJ_create(const char *oid, const char *sn, const char *ln)
     tmpoid->sn = (char *)sn;
     tmpoid->ln = (char *)ln;
 
-    ok = add_object(tmpoid, 1);
+    ok = add_object(tmpoid, 1, 0);
 
     tmpoid->sn = NULL;
     tmpoid->ln = NULL;
 
 err:
     ASN1_OBJECT_free(tmpoid);
+    ossl_obj_unlock();
     return ok;
 }
 
@@ -751,7 +778,7 @@ const unsigned char *OBJ_get0_data(const ASN1_OBJECT *obj)
     return obj->data;
 }
 
-static int add_object(const ASN1_OBJECT *obj, int indirect)
+static int add_object(const ASN1_OBJECT *obj, int indirect, int lock)
 {
     ASN1_OBJECT *o = NULL, *dup = NULL;
     ADDED_OBJ *ao[4] = { NULL, NULL, NULL, NULL }, *aop[4];
@@ -765,7 +792,7 @@ static int add_object(const ASN1_OBJECT *obj, int indirect)
      */
     if (indirect) {
         if (nid != NID_undef
-            || (nid = OBJ_new_nid(1)) < NUM_NID
+            || (nid = obj_new_nid(1, lock)) < NUM_NID
             || (o = OBJ_dup(obj)) == NULL)
             return ret;
         o->nid = nid;
@@ -790,7 +817,7 @@ static int add_object(const ASN1_OBJECT *obj, int indirect)
             && (ao[ADDED_LNAME] = OPENSSL_malloc(sizeof(*ao[0]))) == NULL))
         goto err2;
 
-    if (!ossl_obj_write_lock()) {
+    if (lock && !ossl_obj_write_lock()) {
         ERR_raise(ERR_LIB_OBJ, ERR_R_UNABLE_TO_GET_WRITE_LOCK);
         goto err2;
     }
@@ -835,11 +862,13 @@ static int add_object(const ASN1_OBJECT *obj, int indirect)
     }
     o->flags &= ~(ASN1_OBJECT_FLAG_DYNAMIC | ASN1_OBJECT_FLAG_DYNAMIC_STRINGS | ASN1_OBJECT_FLAG_DYNAMIC_DATA);
 
-    ossl_obj_unlock();
+    if (lock)
+        ossl_obj_unlock();
     return o->nid;
 
 err:
-    ossl_obj_unlock();
+    if (lock)
+        ossl_obj_unlock();
 err2:
     for (i = ADDED_DATA; i <= ADDED_NID; i++)
         OPENSSL_free(ao[i]);
@@ -849,10 +878,10 @@ err2:
 
 int OBJ_add_object(const ASN1_OBJECT *obj)
 {
-    return add_object(obj, 0);
+    return add_object(obj, 0, 1);
 }
 
 int OBJ_obj2nid(const ASN1_OBJECT *a)
 {
-    return ossl_obj_obj2nid(a);
+    return ossl_obj_obj2nid(a, 1);
 }

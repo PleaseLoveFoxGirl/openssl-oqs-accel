@@ -9,6 +9,7 @@
 
 #include <openssl/objects.h>
 #include <openssl/crypto.h>
+#include <openssl/err.h>
 #include <openssl/provider.h>
 #include "testutil.h"
 
@@ -71,8 +72,16 @@ static int obj_provider_init(const OSSL_CORE_HANDLE *handle,
 
     if (!c_obj_create(handle, DIGEST_OID, DIGEST_SN, DIGEST_LN)
         || !c_obj_create(handle, SIG_OID, SIG_SN, SIG_LN)
-        || !c_obj_create(handle, SIGALG_OID, SIGALG_SN, SIGALG_LN))
+        || !c_obj_create(handle, SIGALG_OID, SIGALG_SN, SIGALG_LN)
+        /* Exact duplicate registration is idempotent. */
+        || !c_obj_create(handle, SIG_OID, SIG_SN, SIG_LN)
+        /* The same OID with conflicting aliases must still be rejected. */
+        || c_obj_create(handle, SIG_OID, "conflicting-sig", SIG_LN)
+        || c_obj_create(handle, SIG_OID, SIG_SN, "conflicting-sig-long")
+        /* An alias in the OID argument must not impersonate its object. */
+        || c_obj_create(handle, SIG_SN, SIG_SN, SIG_LN))
         return 0;
+    ERR_clear_error(); /* Expected conflict errors were checked above. */
 
     if (!c_obj_create(handle, NODIG_SIG_OID, NODIG_SIG_SN, NODIG_SIG_LN)
         || !c_obj_create(handle, NODIG_SIGALG_OID, NODIG_SIGALG_SN, NODIG_SIGALG_LN))

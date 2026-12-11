@@ -25,7 +25,7 @@
 
 typedef struct {
     int evp_type;
-    const char *names[3];
+    const char *name;
     CRYPTO_ONCE once;
     int keygen;
     int encap;
@@ -34,15 +34,16 @@ typedef struct {
 
 static CRYPTO_ONCE oqs_library_once = CRYPTO_ONCE_STATIC_INIT;
 static int oqs_library_disabled = 0;
+static int oqs_library_benchmark = 0;
 
 static void oqs_accel_selftest(size_t index);
 
 static OQS_ACCEL_STATE oqs_states[] = {
-    { EVP_PKEY_ML_KEM_512, { "ML-KEM-512", "Kyber512", NULL },
+    { EVP_PKEY_ML_KEM_512, "ML-KEM-512",
       CRYPTO_ONCE_STATIC_INIT, 0, 0, 0 },
-    { EVP_PKEY_ML_KEM_768, { "ML-KEM-768", "Kyber768", NULL },
+    { EVP_PKEY_ML_KEM_768, "ML-KEM-768",
       CRYPTO_ONCE_STATIC_INIT, 0, 0, 0 },
-    { EVP_PKEY_ML_KEM_1024, { "ML-KEM-1024", "Kyber1024", NULL },
+    { EVP_PKEY_ML_KEM_1024, "ML-KEM-1024",
       CRYPTO_ONCE_STATIC_INIT, 0, 0, 0 }
 };
 
@@ -60,11 +61,14 @@ static OQS_ACCEL_STATE *oqs_state_lookup(int evp_type)
 static void oqs_library_init(void)
 {
     const char *env = ossl_safe_getenv("OPENSSL_OQS_ACCEL");
+    const char *bench = ossl_safe_getenv("OPENSSL_OQS_ACCEL_BENCH");
 
     if (env != NULL && (strcmp(env, "0") == 0 || strcmp(env, "off") == 0)) {
         oqs_library_disabled = 1;
         return;
     }
+    /* Benchmarking is a latency-sensitive opt-in, never a runtime requirement. */
+    oqs_library_benchmark = bench != NULL && strcmp(bench, "1") == 0;
     OQS_init();
 }
 
@@ -104,20 +108,22 @@ static int oqs_state_prepare(OQS_ACCEL_STATE *state)
 
 static OQS_KEM *oqs_kem_new(const OQS_ACCEL_STATE *state)
 {
-    size_t i;
-
-    for (i = 0; i < OSSL_NELEM(state->names) && state->names[i] != NULL; i++) {
-        OQS_KEM *kem = OQS_KEM_new(state->names[i]);
-
-        if (kem != NULL)
-            return kem;
-    }
-    return NULL;
+    return state != NULL ? OQS_KEM_new(state->name) : NULL;
 }
 
-static int oqs_kem_compatible(const OQS_KEM *kem, const ML_KEM_VINFO *vinfo)
+static int oqs_kem_compatible(const OQS_KEM *kem, const OQS_ACCEL_STATE *state,
+                              const ML_KEM_VINFO *vinfo)
 {
-    return kem != NULL
+    return kem != NULL && state != NULL && vinfo != NULL
+        && kem->method_name != NULL && strcmp(kem->method_name, state->name) == 0
+        && kem->alg_version != NULL && strcmp(kem->alg_version, "FIPS203") == 0
+        && vinfo->algorithm_name != NULL
+        && strcmp(vinfo->algorithm_name, state->name) == 0
+        && kem->claimed_nist_level == vinfo->security_category
+        && ((vinfo->security_category == 1 && vinfo->secbits == 128)
+            || (vinfo->security_category == 3 && vinfo->secbits == 192)
+            || (vinfo->security_category == 5 && vinfo->secbits == 256))
+        && kem->ind_cca
         && kem->length_public_key == vinfo->pubkey_bytes
         && kem->length_secret_key == vinfo->prvkey_bytes
         && kem->length_ciphertext == vinfo->ctext_bytes
@@ -142,6 +148,36 @@ static int oqs_genkey_core(OQS_KEM *kem, uint8_t *pk, uint8_t *sk,
     key->d = key->z + ML_KEM_RANDOM_BYTES;
     memcpy(key->d, seed, ML_KEM_RANDOM_BYTES);
     return 1;
+}
+
+/* Pairwise-check the exact encoded keypair before releasing it to the caller. */
+static int oqs_keypair_consistent(OQS_KEM *kem, const uint8_t *pk,
+                                  const uint8_t *sk,
+                                  const ML_KEM_VINFO *vinfo,
+                                  OSSL_LIB_CTX *libctx)
+{
+    uint8_t entropy[ML_KEM_RANDOM_BYTES] = { 0 };
+    uint8_t ss_enc[ML_KEM_SHARED_SECRET_BYTES] = { 0 };
+    uint8_t ss_dec[ML_KEM_SHARED_SECRET_BYTES] = { 0 };
+    uint8_t *ct = NULL;
+    int ret = 0;
+
+    ct = OPENSSL_malloc(vinfo->ctext_bytes);
+    if (ct == NULL
+        || RAND_priv_bytes_ex(libctx, entropy, sizeof(entropy),
+                              vinfo->secbits) <= 0
+        || OQS_KEM_encaps_derand(kem, ct, ss_enc, pk, entropy) != OQS_SUCCESS
+        || OQS_KEM_decaps(kem, ss_dec, ct, sk) != OQS_SUCCESS
+        || CRYPTO_memcmp(ss_enc, ss_dec, sizeof(ss_enc)) != 0)
+        goto end;
+    ret = 1;
+
+end:
+    OPENSSL_cleanse(entropy, sizeof(entropy));
+    OPENSSL_cleanse(ss_enc, sizeof(ss_enc));
+    OPENSSL_cleanse(ss_dec, sizeof(ss_dec));
+    OPENSSL_clear_free(ct, vinfo->ctext_bytes);
+    return ret;
 }
 
 static int oqs_time_keygen_native(ML_KEM_KEY *key, uint8_t *pk, uint8_t *sk,
@@ -259,7 +295,7 @@ static void oqs_accel_selftest(size_t index)
     if (vinfo == NULL)
         return;
     kem = oqs_kem_new(state);
-    if (!oqs_kem_compatible(kem, vinfo))
+    if (!oqs_kem_compatible(kem, state, vinfo))
         goto end;
 
     native_key = ossl_ml_kem_key_new(NULL, NULL, state->evp_type);
@@ -306,6 +342,10 @@ static void oqs_accel_selftest(size_t index)
         || memcmp(scratch, ss_oqs, sizeof(scratch)) != 0)
         goto end;
     ok = 1;
+    if (!oqs_library_benchmark) {
+        state->keygen = state->encap = state->decap = 1;
+        goto end;
+    }
 
     /* A noisy or failed race disables only that operation for this variant. */
     if (oqs_time_encap_native(native_key, ct_native, ss_native,
@@ -349,16 +389,22 @@ end:
     OQS_KEM_free(kem);
 }
 
+int ossl_oqs_ml_kem_genkey_active(int evp_type)
+{
+    OQS_ACCEL_STATE *state = oqs_state_lookup(evp_type);
+    return state != NULL && oqs_state_prepare(state) && state->keygen;
+}
+
 int ossl_oqs_ml_kem_genkey(uint8_t *pubenc, size_t publen, ML_KEM_KEY *key)
 {
     OQS_ACCEL_STATE *state;
     const ML_KEM_VINFO *vinfo;
     OQS_KEM *kem = NULL;
-    uint8_t *pk = NULL, *sk = NULL;
-    uint8_t seed[ML_KEM_SEED_BYTES];
-    int had_seed = 0, ret = 0;
+    uint8_t *pk = NULL, *sk = NULL, *seed_backup = NULL;
+    uint8_t seed[ML_KEM_SEED_BYTES] = { 0 };
+    int seed_ready = 0, ret = 0;
 
-    if (key == NULL)
+    if (key == NULL || key->vinfo == NULL)
         return 0;
     state = oqs_state_lookup(key->vinfo->evp_type);
     if (!oqs_state_prepare(state) || !state->keygen)
@@ -369,22 +415,31 @@ int ossl_oqs_ml_kem_genkey(uint8_t *pubenc, size_t publen, ML_KEM_KEY *key)
     if (pubenc != NULL && publen != vinfo->pubkey_bytes)
         return 0;
     kem = oqs_kem_new(state);
-    if (!oqs_kem_compatible(kem, vinfo))
+    if (!oqs_kem_compatible(kem, state, vinfo))
         goto end;
 
-    had_seed = key->seedbuf != NULL;
-    if (had_seed) {
+    /* Reserve restoration storage before consuming entropy. Both imported and
+     * freshly generated seeds must survive a failed acceleration attempt so
+     * native fallback never needs to draw a second, different keygen seed. */
+    seed_backup = OPENSSL_secure_malloc(ML_KEM_SEED_BYTES);
+    if (seed_backup == NULL)
+        goto end;
+    if (key->seedbuf != NULL) {
         if (!ossl_ml_kem_encode_seed(seed, sizeof(seed), key))
             goto end;
     } else if (RAND_priv_bytes_ex(key->libctx, seed, sizeof(seed),
                                   vinfo->secbits) <= 0) {
         goto end;
     }
+    seed_ready = 1;
+    memcpy(seed_backup, seed + ML_KEM_RANDOM_BYTES, ML_KEM_RANDOM_BYTES);
+    memcpy(seed_backup + ML_KEM_RANDOM_BYTES, seed, ML_KEM_RANDOM_BYTES);
     pk = OPENSSL_malloc(vinfo->pubkey_bytes);
     sk = OPENSSL_malloc(vinfo->prvkey_bytes);
     if (pk == NULL || sk == NULL)
         goto end;
-    if (!oqs_genkey_core(kem, pk, sk, seed, key))
+    if (!oqs_genkey_core(kem, pk, sk, seed, key)
+        || !oqs_keypair_consistent(kem, pk, sk, vinfo, key->libctx))
         goto end;
     if (pubenc != NULL)
         memcpy(pubenc, pk, vinfo->pubkey_bytes);
@@ -392,13 +447,23 @@ int ossl_oqs_ml_kem_genkey(uint8_t *pubenc, size_t publen, ML_KEM_KEY *key)
 
 end:
     if (!ret && key != NULL) {
-        /* parse_private_key resets on failure; preserve deterministic fallback. */
-        if (had_seed && key->seedbuf == NULL && !ossl_ml_kem_have_pubkey(key))
-            (void)ossl_ml_kem_set_seed(seed, sizeof(seed), key);
+        /* Never strand a partial accelerated key in front of native fallback. */
+        if (ossl_ml_kem_have_pubkey(key) || ossl_ml_kem_have_dkenc(key))
+            ossl_ml_kem_key_reset(key);
+        /* Restore the preallocated z||d buffer without a fresh allocation. */
+        if (seed_ready && seed_backup != NULL
+            && key->seedbuf == NULL && !ossl_ml_kem_have_pubkey(key)) {
+            key->seedbuf = seed_backup;
+            key->z = seed_backup;
+            key->d = key->z + ML_KEM_RANDOM_BYTES;
+            seed_backup = NULL;
+        }
         if (pubenc != NULL && publen == key->vinfo->pubkey_bytes)
             OPENSSL_cleanse(pubenc, publen);
     }
     OPENSSL_cleanse(seed, sizeof(seed));
+    if (seed_backup != NULL)
+        OPENSSL_secure_clear_free(seed_backup, ML_KEM_SEED_BYTES);
     if (sk != NULL)
         OPENSSL_clear_free(sk, key->vinfo->prvkey_bytes);
     OPENSSL_free(pk);
@@ -417,7 +482,7 @@ int ossl_oqs_ml_kem_encap_seed(uint8_t *ctext, size_t clen,
     uint8_t *pk = NULL;
     int ret = 0;
 
-    if (key == NULL || !ossl_ml_kem_have_pubkey(key))
+    if (key == NULL || key->vinfo == NULL || !ossl_ml_kem_have_pubkey(key))
         return 0;
     state = oqs_state_lookup(key->vinfo->evp_type);
     if (!oqs_state_prepare(state) || !state->encap)
@@ -428,7 +493,7 @@ int ossl_oqs_ml_kem_encap_seed(uint8_t *ctext, size_t clen,
         || entropy == NULL || elen != ML_KEM_RANDOM_BYTES)
         return 0;
     kem = oqs_kem_new(state);
-    if (!oqs_kem_compatible(kem, vinfo))
+    if (!oqs_kem_compatible(kem, state, vinfo))
         goto end;
     pk = OPENSSL_malloc(vinfo->pubkey_bytes);
     if (pk == NULL || !ossl_ml_kem_encode_public_key(pk, vinfo->pubkey_bytes, key))
@@ -460,7 +525,7 @@ int ossl_oqs_ml_kem_decap(uint8_t *shared_secret, size_t slen,
     uint8_t *sk = NULL;
     int ret = 0;
 
-    if (key == NULL || !ossl_ml_kem_have_prvkey(key))
+    if (key == NULL || key->vinfo == NULL || !ossl_ml_kem_have_prvkey(key))
         return 0;
     state = oqs_state_lookup(key->vinfo->evp_type);
     if (!oqs_state_prepare(state) || !state->decap)
@@ -470,7 +535,7 @@ int ossl_oqs_ml_kem_decap(uint8_t *shared_secret, size_t slen,
         || ctext == NULL || clen != vinfo->ctext_bytes)
         return 0;
     kem = oqs_kem_new(state);
-    if (!oqs_kem_compatible(kem, vinfo))
+    if (!oqs_kem_compatible(kem, state, vinfo))
         goto end;
     sk = OPENSSL_malloc(vinfo->prvkey_bytes);
     if (sk == NULL || !ossl_ml_kem_encode_private_key(sk, vinfo->prvkey_bytes, key))
@@ -489,6 +554,12 @@ end:
 }
 
 #else
+
+int ossl_oqs_ml_kem_genkey_active(int evp_type)
+{
+    (void)evp_type;
+    return 0;
+}
 
 int ossl_oqs_ml_kem_genkey(uint8_t *pubenc, size_t publen, ML_KEM_KEY *key)
 {
