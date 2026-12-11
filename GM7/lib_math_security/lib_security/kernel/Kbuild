@@ -1,0 +1,3 @@
+# Obsolete standalone bridge intentionally produces no module.
+# Use: make -C /path/to/GM7 KDIR=/lib/modules/$(uname -r)/build modules
+obj-m :=

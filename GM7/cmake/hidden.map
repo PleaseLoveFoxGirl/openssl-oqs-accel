@@ -1,0 +1,7 @@
+{
+    global:
+        sm2_*; sm3_*; sm4_*; sm9_*; tls_*; x509_*;
+        zuc_*; zuc256_*; gf128_*; ghash*; gmssl_*;
+        pqseal_*;
+    local: *;
+};

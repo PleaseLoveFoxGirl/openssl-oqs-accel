@@ -1,0 +1,6 @@
+[submodule "lib_math_security"]
+	path = lib_math_security
+	url = https://github.com/PleaseLoveFoxGirl/lib_math_security.git
+[submodule "PQSeal"]
+	path = PQSeal
+	url = https://github.com/PleaseLoveFoxGirl/PQSeal.git

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m += gm7.o
+gm7-y := kernel/gm7_module.o kernel/gm7_exports.o src/selftest.o src/sm3.o src/sm4.o src/sm4_modes.o
+gm7-y += src/gf128.o src/ghash.o src/sm4_aead.o src/sm2_core.o src/sm2_z256.o src/sm2.o
+gm7-y += src/sm2_extra.o src/sm9_base.o src/zuc.o src/version.o
+gm7-y += lib_math_security/lib_math/src/lifox_math.o lib_math_security/lib_security/src/lifox_security.o
+ccflags-y += -I$(src)/include -I$(src)/lib_math_security/lib_math/include -I$(src)/lib_math_security/lib_security/include
+ccflags-y += -DLIFOX_KERNEL -DGM7_KERNEL_LIBRARY=1 -DENABLE_SM4_CCM=1 -fno-strict-aliasing -fno-delete-null-pointer-checks

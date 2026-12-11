@@ -1,0 +1,37 @@
+diff --git a/.CMake/compiler_opts.cmake b/.CMake/compiler_opts.cmake
+index 8e65be544..f759deb49 100644
+--- a/.CMake/compiler_opts.cmake
++++ b/.CMake/compiler_opts.cmake
+@@ -212,8 +212,11 @@ elseif(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
+     add_compile_options(/wd4146)
+     # Need a larger stack for Classic McEliece
+     add_link_options(/STACK:8192000)
+-    # bring compile options in line with openssl options; link otherwise fails
+-    add_compile_options(/MT)
++    # Preserve the standalone static-CRT default, but let embedders select a
++    # consistent runtime (GM7 DLLs use /MD) through standard CMake policy.
++    if(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
++        add_compile_options(/MT)
++    endif()
+ endif()
+ 
+ if(MINGW OR MSYS OR CYGWIN)
+diff --git a/src/common/common.h b/src/common/common.h
+index ee01ff806..984ac33b0 100644
+--- a/src/common/common.h
++++ b/src/common/common.h
+@@ -88,10 +88,12 @@ extern "C" {
+  *
+  * Example: OQS_API return_value function_name(void);
+  */
+-#if defined(_WIN32)
++#if defined(_WIN32) && defined(BUILD_SHARED_LIBS)
+ #define OQS_API __declspec(dllexport)
+-#else
++#elif !defined(_WIN32)
+ #define OQS_API __attribute__((visibility("default")))
++#else
++#define OQS_API
+ #endif
+ 
+ #if defined(OQS_SYS_UEFI)

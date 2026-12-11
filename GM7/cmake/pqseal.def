@@ -1,0 +1,6 @@
+LIBRARY pqseal
+EXPORTS
+    pqseal_last_error
+    pqseal_keygen
+    pqseal_encrypt_file
+    pqseal_decrypt_file
